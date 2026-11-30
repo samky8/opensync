@@ -1,5 +1,50 @@
 import { test, expect } from '@playwright/test';
 import { demoSchedule } from '../src/lib/demo';
+
+test('mobile dialogs stay centered, contained, and scrollable', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'Mobile layout regression coverage');
+
+  const expectMobileDialogLayout = async () => {
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const layout = await dialog.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return {
+        centerDeltaX: Math.abs(bounds.left + bounds.width / 2 - window.innerWidth / 2),
+        centerDeltaY: Math.abs(bounds.top + bounds.height / 2 - window.innerHeight / 2),
+        left: bounds.left,
+        right: window.innerWidth - bounds.right,
+        top: bounds.top,
+        bottom: window.innerHeight - bounds.bottom,
+        hasHorizontalOverflow: element.scrollWidth > element.clientWidth,
+      };
+    });
+
+    expect(layout.centerDeltaX).toBeLessThanOrEqual(2);
+    expect(layout.centerDeltaY).toBeLessThanOrEqual(2);
+    expect(layout.left).toBeGreaterThanOrEqual(11);
+    expect(layout.right).toBeGreaterThanOrEqual(11);
+    expect(layout.top).toBeGreaterThanOrEqual(11);
+    expect(layout.bottom).toBeGreaterThanOrEqual(11);
+    expect(layout.hasHorizontalOverflow).toBe(false);
+    await expect(dialog.getByRole('button', { name: 'Close dialog' })).toBeInViewport();
+  };
+
+  await page.goto('/demo');
+  await page.getByRole('button', { name: /^Update today/ }).click();
+  await expectMobileDialogLayout();
+  await page.getByRole('button', { name: 'Close dialog' }).click();
+
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Announcements', exact: true }).click();
+  await page.getByRole('button', { name: 'New announcement', exact: true }).click();
+  await expectMobileDialogLayout();
+
+  const wideDialog = page.getByRole('dialog');
+  await wideDialog.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+  await expect(wideDialog.getByRole('button', { name: 'Save announcement' })).toBeInViewport();
+});
+
 test('demo changes persist, publish, and render in the widget preview', async ({
   page,
 }, testInfo) => {

@@ -394,38 +394,53 @@ export default async function Home() {
           </Button>
         </section>
       </main>
-      <footer className="marketing-footer">
-        <div>
-          <Link href="/" className="brand">
-            <span className="brand-mark">o</span>OpenSync<span className="brand-dot">.</span>
-          </Link>
-          <p>One update. Everywhere your customers look.</p>
-        </div>
-        {!signedIn && (
-          <div className="footer-status-showcase">
-            <div className="footer-status-heading">
-              <span className="eyebrow">LIVE STATUS WIDGET</span>
-              <a href={moreInfoHref}>
-                Request more info <ArrowUpRight size={12} aria-hidden="true" />
-              </a>
-            </div>
-            <Widget schedule={demoSchedule} type="status" />
+      <footer className={`marketing-footer${signedIn ? ' is-signed-in' : ''}`}>
+        <div className="marketing-footer-content">
+          <div className="footer-brand">
+            <Link href="/" className="brand">
+              <span className="brand-mark">o</span>OpenSync<span className="brand-dot">.</span>
+            </Link>
+            <p>One update. Everywhere your customers look.</p>
           </div>
-        )}
-        <nav>
-          <Link href="/free-business-hours-widget">Free hours widget</Link>
-          <Link href="/google-business-profile-sync">Google Business Profile sync</Link>
-          <Link href="/hours-checker">Hours checker preview</Link>
-          <Link href="/holiday-hours">Holiday hours</Link>
-          <Link href="/free-holiday-hours-generator">Holiday hours graphic generator</Link>
-          <Link href="/for-restaurants">For restaurants</Link>
-          <Link href="/for-food-trucks">For food trucks</Link>
-          <Link href="/for-web-developers">Developers</Link>
-          <Link href="/help">Help centre</Link>
-          <Link href="/privacy">Privacy</Link>
-          <Link href="/terms">Terms</Link>
-          <Link href="/login">Log in</Link>
-        </nav>
+          {!signedIn && (
+            <div className="footer-status-showcase">
+              <div className="footer-status-heading">
+                <span className="eyebrow">SEE IT IN ACTION</span>
+                <a href={moreInfoHref}>
+                  Learn more <ArrowUpRight size={12} aria-hidden="true" />
+                </a>
+              </div>
+              <Widget schedule={demoSchedule} type="status" />
+            </div>
+          )}
+          <nav className="footer-nav" aria-label="Footer navigation">
+            <div className="footer-nav-group">
+              <h2>Product</h2>
+              <Link href="/free-business-hours-widget">Free hours widget</Link>
+              <Link href="/hours-checker">Hours checker</Link>
+              <Link href="/holiday-hours">Holiday hours</Link>
+              <Link href="/free-holiday-hours-generator">Holiday hours graphics</Link>
+              <Link href="/google-business-profile-sync">Google Business Profile</Link>
+            </div>
+            <div className="footer-nav-group">
+              <h2>Solutions</h2>
+              <Link href="/for-restaurants">Restaurants</Link>
+              <Link href="/for-food-trucks">Food trucks</Link>
+              <Link href="/for-web-developers">Web developers</Link>
+            </div>
+            <div className="footer-nav-group">
+              <h2>Resources</h2>
+              <Link href="/help">Help centre</Link>
+              <Link href="/privacy">Privacy</Link>
+              <Link href="/terms">Terms</Link>
+              <Link href="/login">Log in</Link>
+            </div>
+          </nav>
+        </div>
+        <div className="marketing-footer-bottom">
+          <span>© {new Date().getFullYear()} OpenSync</span>
+          <span>Business updates, made simple.</span>
+        </div>
       </footer>
     </div>
   );

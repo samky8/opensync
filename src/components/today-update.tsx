@@ -95,6 +95,7 @@ export function TodayUpdate({
                 <button
                   key={item}
                   type="button"
+                  aria-label={item}
                   onClick={() => {
                     setChoice(item);
                     if (item === 'Closed today') setReview(true);
@@ -106,7 +107,7 @@ export function TodayUpdate({
                 </button>
               );
             })}
-            <button type="button" onClick={onCustom}>
+            <button type="button" aria-label="Different hours today" onClick={onCustom}>
               Different hours today
             </button>
           </div>

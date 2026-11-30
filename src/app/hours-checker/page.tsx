@@ -4,7 +4,6 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowUpRight,
-  CalendarDays,
   Check,
   Clock3,
   Globe2,
@@ -12,7 +11,8 @@ import {
   Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { checkBusinessHours, type CheckFinding } from '@/lib/hours-checker';
+import { HoursScanResults } from '@/components/hours-scan-results';
+import { checkBusinessHours } from '@/lib/hours-checker';
 import { pageMetadata } from '@/lib/seo';
 import { siteUrl } from '@/lib/site-url';
 
@@ -31,13 +31,6 @@ const breadcrumbData = {
     },
   ],
 };
-
-function FindingIcon({ source }: { source: CheckFinding['source'] }) {
-  if (source === 'google') return <MapPin size={20} aria-hidden="true" />;
-  if (source === 'website') return <Globe2 size={20} aria-hidden="true" />;
-  if (source === 'hours') return <CalendarDays size={20} aria-hidden="true" />;
-  return <Clock3 size={20} aria-hidden="true" />;
-}
 
 export default async function HoursCheckerPage({
   searchParams,
@@ -126,46 +119,7 @@ export default async function HoursCheckerPage({
             aria-labelledby="checker-results-title"
             aria-live="polite"
           >
-            <div className="checker-results-heading">
-              <div>
-                <span>LIVE SCAN RESULTS</span>
-                <h2 id="checker-results-title">{result.name}</h2>
-              </div>
-              <span className="checker-example-badge">Checked now</span>
-            </div>
-
-            <div className="checker-report">
-              {result.findings.map((finding) => (
-                <article key={`${finding.source}-${finding.label}`}>
-                  <span
-                    className={`checker-result-icon${
-                      finding.tone === 'good'
-                        ? ' checker-result-good'
-                        : finding.tone === 'warn'
-                          ? ' checker-result-warn'
-                          : ''
-                    }`}
-                  >
-                    <FindingIcon source={finding.source} />
-                  </span>
-                  <div>
-                    <span>{finding.label}</span>
-                    <strong>{finding.detail}</strong>
-                  </div>
-                  <span
-                    className={`checker-status${
-                      finding.tone === 'good'
-                        ? ' checker-status-good'
-                        : finding.tone === 'warn'
-                          ? ' checker-status-warn'
-                          : ''
-                    }`}
-                  >
-                    {finding.status}
-                  </span>
-                </article>
-              ))}
-            </div>
+            <HoursScanResults result={result} />
 
             <aside className="checker-disclaimer">
               <AlertCircle size={18} aria-hidden="true" />

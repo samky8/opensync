@@ -42,6 +42,7 @@ it('falls back to visible hours and detects a live status', () => {
   expect(result.hours).toEqual(['Monday: 9:00 AM - 5:00 PM', 'Tuesday: Closed']);
   expect(result.hasStructuredHours).toBe(false);
   expect(result.hasLiveStatus).toBe(true);
+  expect(result.openNow).toBe(true);
 });
 
 it('refuses to fetch private network addresses', async () => {

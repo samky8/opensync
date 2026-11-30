@@ -21,6 +21,14 @@ export type BusinessHoursCheck = {
   name: string;
   checkedUrl?: string;
   findings: CheckFinding[];
+  schedule: CheckSchedule;
+};
+
+export type CheckSchedule = {
+  source: 'Google Maps' | 'Business website' | 'Public scan';
+  openNow: boolean | null;
+  today: { day: string; hours: string };
+  tomorrow: { day: string; hours: string };
 };
 
 export type ParsedWebsiteHours = {
@@ -28,6 +36,7 @@ export type ParsedWebsiteHours = {
   hours: string[];
   hasStructuredHours: boolean;
   hasLiveStatus: boolean;
+  openNow: boolean | null;
 };
 
 type JsonRecord = Record<string, unknown>;
@@ -156,6 +165,7 @@ export function parseWebsiteHours(html: string): ParsedWebsiteHours {
     hasStructuredHours,
     hasLiveStatus:
       /opensync\.ca\/embed|data-(?:view|type)=["']status["']|\b(open now|closed now)\b/i.test(html),
+    openNow: /\bopen now\b/i.test(html) ? true : /\bclosed now\b/i.test(html) ? false : null,
   };
 }
 
@@ -265,6 +275,7 @@ type GooglePlace = {
   googleMapsUri?: string;
   regularOpeningHours?: { weekdayDescriptions?: string[] };
   currentOpeningHours?: { openNow?: boolean; weekdayDescriptions?: string[] };
+  utcOffsetMinutes?: number;
 };
 
 async function findGooglePlace(query: string) {
@@ -277,9 +288,9 @@ async function findGooglePlace(query: string) {
       'content-type': 'application/json',
       'x-goog-api-key': apiKey,
       'x-goog-fieldmask':
-        'places.displayName,places.websiteUri,places.googleMapsUri,places.regularOpeningHours,places.currentOpeningHours',
+        'places.displayName,places.websiteUri,places.googleMapsUri,places.regularOpeningHours,places.currentOpeningHours,places.utcOffsetMinutes',
     },
-    body: JSON.stringify({ textQuery: query, maxResultCount: 1 }),
+    body: JSON.stringify({ textQuery: query, maxResultCount: 1, languageCode: 'en' }),
   });
   if (!response.ok) throw new Error(`Google Places returned HTTP ${response.status}.`);
   const data = (await response.json()) as { places?: GooglePlace[] };
@@ -306,6 +317,54 @@ function friendlyError(error: unknown) {
   return 'The website could not be checked.';
 }
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAY_ALIASES = ['sun|su', 'mon|mo', 'tue|tu', 'wed|we', 'thu|th', 'fri|fr', 'sat|sa'];
+
+function dayIndexAtOffset(offsetMinutes = 0) {
+  return new Date(Date.now() + offsetMinutes * 60_000).getUTCDay();
+}
+
+function hoursForDay(lines: string[], dayIndex: number) {
+  const line = lines.find((value) => {
+    const firstHoursToken = value.search(/\b(?:closed|open 24)|\d/i);
+    const header = value.slice(0, firstHoursToken < 0 ? value.length : firstHoursToken);
+    const mentionedDays = DAY_ALIASES.flatMap((aliases, index) =>
+      new RegExp(`\\b(?:${WEEKDAYS[index]}|${aliases})\\b`, 'i').test(header) ? [index] : [],
+    );
+    if (mentionedDays.includes(dayIndex)) return true;
+    if (!/[–—-]/.test(header) || mentionedDays.length !== 2) return false;
+    const [start, end] = mentionedDays;
+    return start <= end
+      ? dayIndex >= start && dayIndex <= end
+      : dayIndex >= start || dayIndex <= end;
+  });
+  if (!line) return 'Not found in the public hours';
+  const colon = line.indexOf(':');
+  const firstHoursToken = line.search(/\b(?:closed|open 24)|\d/i);
+  const hours = colon >= 0
+    ? line.slice(colon + 1).trim()
+    : firstHoursToken >= 0
+      ? line.slice(firstHoursToken).trim()
+      : line;
+  return hours || line;
+}
+
+function scheduleFromHours(
+  lines: string[],
+  source: CheckSchedule['source'],
+  openNow: boolean | null,
+  offsetMinutes = 0,
+): CheckSchedule {
+  const todayIndex = dayIndexAtOffset(offsetMinutes);
+  const tomorrowIndex = (todayIndex + 1) % 7;
+  return {
+    source,
+    openNow,
+    today: { day: WEEKDAYS[todayIndex], hours: hoursForDay(lines, todayIndex) },
+    tomorrow: { day: WEEKDAYS[tomorrowIndex], hours: hoursForDay(lines, tomorrowIndex) },
+  };
+}
+
 export async function checkBusinessHours(rawInput: string): Promise<BusinessHoursCheck> {
   const input = rawInput.trim().slice(0, MAX_INPUT_LENGTH);
   if (!input) throw new Error('Enter a business name or public website URL.');
@@ -322,9 +381,15 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
   if (!url && place?.websiteUri) url = websiteUrl(place.websiteUri);
   const name = place?.displayName?.text || url?.hostname.replace(/^www\./, '') || input;
   const findings: CheckFinding[] = [];
+  const googleHours = place?.currentOpeningHours || place?.regularOpeningHours;
+  let schedule = scheduleFromHours(
+    googleHours?.weekdayDescriptions || [],
+    place ? 'Google Maps' : 'Public scan',
+    place?.currentOpeningHours?.openNow ?? null,
+    place?.utcOffsetMinutes,
+  );
 
   if (process.env.GOOGLE_PLACES_API_KEY) {
-    const googleHours = place?.currentOpeningHours || place?.regularOpeningHours;
     findings.push(
       googleError
         ? {
@@ -370,12 +435,19 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
       status: 'URL needed',
       tone: 'warn',
     });
-    return { name, findings };
+    return { name, findings, schedule };
   }
 
   try {
     const page = await fetchWebsite(url);
     const parsed = parseWebsiteHours(page.html);
+    if (!googleHours?.weekdayDescriptions?.length) {
+      schedule = scheduleFromHours(
+        parsed.hours,
+        'Business website',
+        parsed.openNow,
+      );
+    }
     const hoursDetail = parsed.hours.length
       ? parsed.hours.slice(0, 2).join(' · ')
       : 'No opening hours were detected on the home page';
@@ -406,7 +478,7 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
         tone: parsed.hasStructuredHours || parsed.hasLiveStatus ? 'good' : 'neutral',
       },
     );
-    return { name: parsed.name || name, checkedUrl: page.url.href, findings };
+    return { name: parsed.name || name, checkedUrl: page.url.href, findings, schedule };
   } catch (error) {
     findings.push({
       source: 'website',
@@ -415,6 +487,6 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
       status: 'Unavailable',
       tone: 'warn',
     });
-    return { name, checkedUrl: url.href, findings };
+    return { name, checkedUrl: url.href, findings, schedule };
   }
 }
