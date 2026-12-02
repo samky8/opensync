@@ -20,6 +20,15 @@ test('regular hours can be generated, copied, and set to 24 hours', async ({ pag
   await expect(monday.getByLabel('Opening time 1')).toHaveValue('08:00');
   await expect(monday.getByLabel('Closing time 1')).toHaveValue('19:00');
 
+  await generator.fill(
+    'closed fridays and sundays. Open Sat and Monday 8-12, and open tuesday, wed, thurs 7-5',
+  );
+  await page.getByRole('button', { name: 'Generate hours', exact: true }).click();
+  await expect(monday.getByLabel('Closing time 1')).toHaveValue('12:00');
+  await expect(tuesday.getByLabel('Opening time 1')).toHaveValue('07:00');
+  await expect(tuesday.getByLabel('Closing time 1')).toHaveValue('17:00');
+  await expect(page.getByRole('checkbox', { name: 'Friday', exact: true })).not.toBeChecked();
+
   await generator.fill('Mon-Fri 9am-5pm, Sat 10am-2pm, Sun closed');
   await page.getByRole('button', { name: 'Generate hours', exact: true }).click();
   await expect(page.getByText('Hours generated for 7 days. Review them below.')).toBeVisible();
@@ -53,6 +62,7 @@ test('regular hours can be generated, copied, and set to 24 hours', async ({ pag
   await expect(page.locator('.day-row').getByText('Open', { exact: true })).toHaveCount(7);
   await expect(generator).toBeVisible();
   await expect(monday.getByLabel('Opening time 1')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await alwaysOpen.uncheck();
   await expect(sunday.getByLabel('Opening time 1')).toHaveValue('09:00');
 
