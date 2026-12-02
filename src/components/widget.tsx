@@ -15,6 +15,7 @@ import {
   announcementStyleColours,
   days,
   getStatus,
+  isFullDay,
   widgetAppearanceFor,
   type BannerPreset,
   type Schedule,
@@ -452,6 +453,7 @@ function formatWidgetIntervals(
   french: boolean,
 ) {
   if (!intervals.length) return french ? 'Fermé' : 'Closed';
+  if (isFullDay(intervals)) return french ? 'Ouvert 24 h sur 24' : 'Open 24 hours';
   const formatter = new Intl.DateTimeFormat(locale, {
     hour: 'numeric',
     minute: '2-digit',

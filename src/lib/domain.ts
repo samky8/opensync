@@ -6,6 +6,19 @@ export const intervalSchema = z
   .object({ open: time, close: time })
   .refine((x) => x.open !== x.close, 'Opening and closing times must differ');
 export type Interval = z.infer<typeof intervalSchema>;
+export const fullDayIntervals = (): Interval[] => [
+  { open: '00:00', close: '12:00' },
+  { open: '12:00', close: '00:00' },
+];
+export function isFullDay(intervals: Interval[]) {
+  return (
+    intervals.length === 2 &&
+    intervals[0].open === '00:00' &&
+    intervals[0].close === '12:00' &&
+    intervals[1].open === '12:00' &&
+    intervals[1].close === '00:00'
+  );
+}
 export const mins = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
 function intervalsValid(intervals: Interval[]) {
   const ranges = intervals
@@ -375,6 +388,7 @@ export function formatTime(time: string) {
   return `${h % 12 || 12}:${time.slice(3)} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 export function formatIntervals(ints: Interval[]) {
+  if (isFullDay(ints)) return 'Open 24 hours';
   return ints.length
     ? ints
         .map(

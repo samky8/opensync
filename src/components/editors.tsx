@@ -27,6 +27,7 @@ import {
 import {
   announcementStyleColours,
   days,
+  defaultSchedule,
   formatIntervals,
   localDate,
   replaceException,
@@ -40,6 +41,7 @@ import { ProBadge } from './ui/pro-badge';
 import { LogoUpload } from './logo-upload';
 import { RichText } from './rich-text';
 import { bannerLayoutStyle } from './widget';
+import { fullDayIntervals, generateHoursFromText, isFullDay } from '@/lib/hours-generator';
 export function Periods({
   value,
   onChange,
@@ -52,10 +54,11 @@ export function Periods({
       type="button"
       variant="ghost"
       size="sm"
+      className="add-period"
       onClick={() => onChange([...value, { open: '09:00', close: '17:00' }])}
     >
-      <Plus size={14} />
-      {value.length ? 'Add period' : 'Add hours'}
+      <Plus size={14} aria-hidden="true" />
+      <span className="add-period-label">{value.length ? 'Add period' : 'Add hours'}</span>
     </Button>
   );
 
@@ -105,6 +108,57 @@ export function WeeklyEditor({
   onChange: (s: Schedule) => void;
   onSpecialHours?: () => void;
 }) {
+  const [hoursDescription, setHoursDescription] = useState('');
+  const [generatorMessage, setGeneratorMessage] = useState('');
+  const previousWeekly = useRef<Schedule['weekly'] | null>(null);
+  const openAlways = draft.weekly.every(isFullDay);
+  const temporarilyClosed = draft.weekly.every((hours) => hours.length === 0);
+
+  function changeWeekly(weekly: Schedule['weekly']) {
+    if (
+      !openAlways &&
+      !temporarilyClosed &&
+      (weekly.every(isFullDay) || weekly.every((hours) => hours.length === 0))
+    ) {
+      previousWeekly.current = draft.weekly;
+    }
+    onChange({ ...draft, weekly });
+  }
+
+  function setWeeklyMode(mode: 'always-open' | 'closed' | 'custom') {
+    setGeneratorMessage('');
+    if (mode === 'always-open') changeWeekly(days.map(fullDayIntervals));
+    else if (mode === 'closed') changeWeekly(days.map(() => []));
+    else changeWeekly(previousWeekly.current ?? defaultSchedule().weekly);
+  }
+
+  function changeDay(day: number, periods: Interval[]) {
+    changeWeekly(draft.weekly.map((hours, index) => (index === day ? periods : hours)));
+  }
+
+  function copyMonday(includeWeekend: boolean) {
+    changeWeekly(
+      draft.weekly.map((hours, day) =>
+        day > 0 && (includeWeekend || day < 5) ? structuredClone(draft.weekly[0]) : hours,
+      ),
+    );
+  }
+
+  function generateHours() {
+    try {
+      const generated = generateHoursFromText(hoursDescription);
+      changeWeekly(draft.weekly.map((current, day) => generated[day] ?? current));
+      const count = generated.filter((day) => day !== null).length;
+      setGeneratorMessage(
+        `Hours generated for ${count} ${count === 1 ? 'day' : 'days'}. Review them below.`,
+      );
+    } catch (error) {
+      setGeneratorMessage(
+        error instanceof Error ? error.message : 'We could not read those hours.',
+      );
+    }
+  }
+
   return (
     <div className="card weekly-editor">
       <div className="card-heading">
@@ -125,30 +179,55 @@ export function WeeklyEditor({
         </div>
         <Clock size={20} />
       </div>
-      <div className="copy-row">
-        <span className="muted">Save a little time</span>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            onChange({
-              ...draft,
-              weekly: draft.weekly.map((x, i) => (i < 5 ? structuredClone(draft.weekly[0]) : x)),
-            })
-          }
+      <div className="weekly-mode-controls">
+        <label>
+          <input
+            type="checkbox"
+            checked={openAlways}
+            onChange={(event) => setWeeklyMode(event.target.checked ? 'always-open' : 'custom')}
+          />
+          Open 24/7
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={temporarilyClosed}
+            onChange={(event) => setWeeklyMode(event.target.checked ? 'closed' : 'custom')}
+          />
+          Temporarily closed
+        </label>
+      </div>
+      <div className="hours-generator">
+        <div>
+          <strong>Generate your hours</strong>
+          <p>Describe your schedule to fill the fields below, then review the generated hours.</p>
+        </div>
+        <div className="hours-generator-controls">
+          <input
+            aria-label="Describe your opening hours"
+            value={hoursDescription}
+            onChange={(event) => {
+              setHoursDescription(event.target.value);
+              setGeneratorMessage('');
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                generateHours();
+              }
+            }}
+            placeholder="Describe your opening hours"
+          />
+          <Button type="button" onClick={generateHours}>
+            Generate hours
+          </Button>
+        </div>
+        <small
+          className={generatorMessage.startsWith('Hours generated') ? 'generator-success' : ''}
+          aria-live="polite"
         >
-          <Copy size={14} />
-          Monday → weekdays
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() =>
-            onChange({ ...draft, weekly: days.map(() => structuredClone(draft.weekly[0])) })
-          }
-        >
-          Copy to all
-        </Button>
+          {generatorMessage || 'e.g., “Open Mon–Fri 9 AM–5 PM but closed for lunch 12 PM–2 PM”'}
+        </small>
       </div>
       {days.map((day, d) => (
         <div className="day-row" key={day}>
@@ -157,25 +236,53 @@ export function WeeklyEditor({
               type="checkbox"
               checked={!!draft.weekly[d].length}
               onChange={(e) =>
-                onChange({
-                  ...draft,
-                  weekly: draft.weekly.map((x, i) =>
-                    i === d ? (e.target.checked ? [{ open: '09:00', close: '17:00' }] : []) : x,
-                  ),
-                })
+                changeDay(d, e.target.checked ? [{ open: '09:00', close: '17:00' }] : [])
               }
             />
             <strong>{day}</strong>
           </label>
-          {draft.weekly[d].length ? (
-            <Periods
-              value={draft.weekly[d]}
-              onChange={(v) =>
-                onChange({ ...draft, weekly: draft.weekly.map((x, i) => (i === d ? v : x)) })
-              }
-            />
+          {isFullDay(draft.weekly[d]) ? (
+            <div className="all-day-status">
+              <span className="weekly-open-label" title="Open 24 hours">
+                Open
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={`Edit ${day} hours`}
+                onClick={() => changeDay(d, [{ open: '09:00', close: '17:00' }])}
+              >
+                <Pencil size={14} aria-hidden="true" />
+              </Button>
+            </div>
+          ) : draft.weekly[d].length ? (
+            <Periods value={draft.weekly[d]} onChange={(periods) => changeDay(d, periods)} />
           ) : (
             <span className="closed-label">Closed</span>
+          )}
+          {d === 0 && (
+            <div className="monday-copy-actions">
+              <Button size="sm" variant="outline" type="button" onClick={() => copyMonday(false)}>
+                <Copy size={14} />
+                Monday → weekdays
+              </Button>
+              <Button size="sm" variant="ghost" type="button" onClick={() => copyMonday(true)}>
+                Copy to all
+              </Button>
+              <select
+                className="monday-copy-select"
+                aria-label="Copy Monday hours"
+                value=""
+                onChange={(event) => copyMonday(event.target.value === 'all')}
+              >
+                <option value="" disabled>
+                  Copy
+                </option>
+                <option value="weekdays">To weekdays</option>
+                <option value="all">To all days</option>
+              </select>
+            </div>
           )}
         </div>
       ))}

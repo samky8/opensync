@@ -9,8 +9,17 @@ import {
   localDate,
   replaceException,
   resetWidgetToDefaults,
+  formatIntervals,
 } from '../src/lib/domain';
 describe('business-local schedules', () => {
+  it('formats the canonical all-day schedule as open 24 hours', () => {
+    expect(
+      formatIntervals([
+        { open: '00:00', close: '12:00' },
+        { open: '12:00', close: '00:00' },
+      ]),
+    ).toBe('Open 24 hours');
+  });
   it('enables every website widget when parsing legacy schedules', () => {
     const legacy = defaultSchedule() as Partial<ReturnType<typeof defaultSchedule>>;
     delete legacy.widgetVisibility;

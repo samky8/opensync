@@ -2012,6 +2012,7 @@ Implementation requirements:
               )}
               {tab === 'hours' && (
                 <WeeklyEditor
+                  key={selected}
                   draft={draft}
                   onChange={setDraft}
                   onSpecialHours={() => switchTab('special')}
