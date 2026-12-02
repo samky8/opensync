@@ -12,6 +12,8 @@ test('business settings are separate and uploaded logos persist in the workspace
   await expect(page.getByRole('heading', { name: 'Brand kit', exact: true })).toBeVisible();
   await expect(page.getByLabel('Address (optional)')).toBeVisible();
   await expect(page.getByLabel('Website (optional)')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Logos', exact: true })).toBeVisible();
+  await expect(page.getByText('Business wordmark (optional)', { exact: true })).toBeVisible();
   const input = page.getByLabel('Business logo (optional)');
   await input.setInputFiles({
     name: 'invalid.png',
@@ -27,6 +29,8 @@ test('business settings are separate and uploaded logos persist in the workspace
     .png()
     .toBuffer();
   await input.setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer });
+  await expect(page.getByRole('heading', { name: 'Crop business logo' })).toBeVisible();
+  await page.getByRole('button', { name: 'Save crop' }).click();
   await expect(page.getByAltText('Business logo preview')).toBeVisible();
   await expect(page.locator('.business-avatar img')).toHaveAttribute(
     'src',
@@ -43,7 +47,7 @@ test('business settings are separate and uploaded logos persist in the workspace
   await expect(page.getByRole('heading', { name: 'Account settings', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Business profile' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Plans & billing', exact: true })).toBeVisible();
-  await expect(page.getByText("You're on the Pro plan.", { exact: true })).toBeVisible();
+  await expect(page.getByText('Your account is on the Pro plan.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Log out', exact: true })).toHaveClass(
     /btn-danger/,
   );

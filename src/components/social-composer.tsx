@@ -947,7 +947,7 @@ export function SocialComposer({
                         }
                       >
                         <option value="primary">Business logo</option>
-                        <option value="monogram">Monogram</option>
+                        <option value="monogram">Wordmark</option>
                       </select>
                     </label>
                   )}

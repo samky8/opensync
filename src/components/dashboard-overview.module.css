@@ -59,7 +59,7 @@
 .cardIconButton:hover { background: #efedff; color: #503ae3; }
 .cardHeading > button { border: 0; background: transparent; color: #503ae3; font-size: 11px; font-weight: 700; }
 .progressTrack { height: 10px; margin: 3px 20px 10px; overflow: hidden; border-radius: 999px; background: #e7e8f5; }
-.progressTrack span { display: block; width: 75%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #694cf2, #4e2de7); }
+.progressTrack span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #694cf2, #4e2de7); }
 .checklist { padding: 0 20px; }
 .checklist > button { display: grid; width: 100%; min-height: 48px; grid-template-columns: 28px 1fr auto; align-items: center; gap: 9px; padding: 8px 0; border: 0; border-bottom: 1px solid #eaebf1; background: transparent; text-align: left; }
 .checklist > button:hover strong { color: #503ae3; }
@@ -84,6 +84,8 @@
 .channels strong { font-size: 12px; }
 .channels small { margin-top: 2px; color: #5d6380; font-size: 10px; }
 .channels em { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid #bce9cd; border-radius: 7px; background: #ecfbf2; color: #19743f; font-size: 10px; font-style: normal; font-weight: 700; }
+.channels .connectChannel { min-height: 32px; padding: 5px 9px; border: 1px solid #ddd6ff; border-radius: 7px; background: #f4f0ff; color: #503ae3; font-size: 10px; font-weight: 700; }
+.channels .connectChannel:hover { background: #eae3ff; }
 .healthCard { padding: 17px 20px; }
 .healthCard > div:first-child { display: flex; align-items: center; gap: 10px; }
 .healthCard > div:first-child > svg { color: #4933d0; }

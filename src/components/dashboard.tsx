@@ -63,7 +63,7 @@ import { ProfileMenu } from './profile-menu';
 import { ProBadge } from './ui/pro-badge';
 import { Widget, type WidgetType } from './widget';
 import { SocialComposer } from './social-composer';
-import { SocialConnections } from './social-connections';
+import { SocialConnections, type SocialConnectionStatus } from './social-connections';
 import { LogoUpload } from './logo-upload';
 import { PublishWizard } from './publish-wizard';
 import { TodayUpdate } from './today-update';
@@ -170,6 +170,7 @@ const scheduleNavigation = [
 ];
 const settingsNavigation = [{ id: 'brand', label: 'Brand kit', icon: Palette }];
 const setupDismissedKey = 'opensync-home-setup-dismissed';
+const defaultWidgetSchedule = defaultSchedule();
 const overviewTips = [
   {
     title: 'Plan holiday or seasonal hours',
@@ -443,6 +444,10 @@ export function Dashboard({
   const [demoNotificationPreferences, setDemoNotificationPreferences] = useState(
     defaultNotificationPreferences,
   );
+  const [overviewSocial, setOverviewSocial] = useState<{
+    locationId: string;
+    accounts: SocialConnectionStatus['accounts'] | null;
+  }>();
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved),
     widgetPlanError = /widget customization requires Pro|custom branding requires Pro/i.test(error),
     publishedSchedule = demo ? (pubVersion ? published : null) : detail?.published,
@@ -765,6 +770,33 @@ export function Dashboard({
     return () => window.removeEventListener('popstate', onBackOrForward);
   }, []);
   useEffect(() => {
+    if (tab !== 'integrations') return;
+    const target = document.getElementById(window.location.hash.slice(1));
+    target?.focus();
+  }, [tab, onboarding]);
+  useEffect(() => {
+    if (demo || !selected || tab !== 'overview' || onboarding) return;
+    const controller = new AbortController();
+    fetch(`/api/social/accounts?id=${selected}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Could not load social connections.');
+        const data: SocialConnectionStatus = await response.json();
+        if (!controller.signal.aborted)
+          setOverviewSocial({ locationId: selected, accounts: data.accounts });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setOverviewSocial({ locationId: selected, accounts: null });
+      });
+    return () => {
+      controller.abort();
+      setOverviewSocial(undefined);
+    };
+  }, [demo, onboarding, selected, tab]);
+  useEffect(() => {
     if (!mobile) return;
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMobile(false);
@@ -976,7 +1008,7 @@ export function Dashboard({
       setError('Clipboard unavailable. Select the code and copy it manually.');
     }
   }
-  async function switchTab(next: string) {
+  async function switchTab(next: string, section?: string) {
     if (next !== tab && tab === 'settings' && dirty && !readonly) {
       setBusy(true);
       setError('');
@@ -993,6 +1025,7 @@ export function Dashboard({
     if (next !== tab) {
       const url = new URL(window.location.href);
       url.searchParams.set('tab', next);
+      url.hash = section ?? '';
       window.history.pushState(null, '', url);
     }
     setTab(next);
@@ -1101,11 +1134,96 @@ Implementation requirements:
       );
     });
   const quickDisabled = busy || readonly || (!demo && detail?.location.id !== selected);
+  const currentConnection = detail?.location.id === selected ? detail?.connection : undefined;
+  const googleConnected = currentConnection?.status === 'connected' && !!currentConnection.remoteId;
   const googleHours =
-    !demo &&
-    detail?.connection?.status === 'connected' &&
-    !!detail.connection.remoteId &&
-    plan !== 'free';
+    !demo && googleConnected && plan !== 'free';
+  const social = overviewSocial?.locationId === selected ? overviewSocial : undefined;
+  const facebookAccounts = social?.accounts ?? [];
+  const instagramAccounts = facebookAccounts.filter((account) => account.instagramId);
+  const socialConnectionMessage = demo
+    ? ''
+    : !social
+      ? 'Checking connection…'
+      : social.accounts === null
+        ? 'Could not check connection'
+        : '';
+  const overviewChannels = [
+    {
+      id: 'google-connection',
+      icon: '/images/google.svg',
+      label: 'Google Business Profile',
+      connected: googleConnected,
+      copy: googleConnected
+        ? 'Business location linked'
+        : currentConnection?.status === 'select_location'
+          ? 'Choose a business location'
+          : !demo && currentConnection === undefined
+            ? 'Checking connection…'
+            : 'Link your business location',
+    },
+    {
+      id: 'facebook-connection',
+      icon: '/images/facebook.svg',
+      label: 'Facebook',
+      connected: facebookAccounts.length > 0,
+      copy:
+        facebookAccounts.map((account) => account.name).join(', ') ||
+        socialConnectionMessage ||
+        'Link a Facebook Page',
+    },
+    {
+      id: 'instagram-connection',
+      icon: '/images/instagram.svg',
+      label: 'Instagram',
+      connected: instagramAccounts.length > 0,
+      copy:
+        instagramAccounts
+          .map((account) => (account.instagramName ? `@${account.instagramName}` : account.name))
+          .join(', ') ||
+        socialConnectionMessage ||
+        'Link a professional account',
+    },
+  ];
+  const accountsConnected = overviewChannels.every((channel) => channel.connected);
+  const widgetsCustomized = publishChanges(saved, defaultWidgetSchedule, 'widgets').length > 0;
+  const announcementCreated = saved.announcements.length > 0;
+  const profileComplete = !!(
+    saved.name.trim() &&
+    saved.category.trim() &&
+    saved.logo &&
+    (saved.address.trim() || saved.website.trim())
+  );
+  const setupTasks = [
+    {
+      label: 'Connect your accounts',
+      copy: accountsConnected
+        ? 'Google, Facebook and Instagram are connected'
+        : 'Connect Google, Facebook and Instagram',
+      destination: 'integrations',
+      complete: accountsConnected,
+    },
+    {
+      label: 'Customize your website widgets',
+      copy: widgetsCustomized ? 'Widget settings saved' : 'Save changes to your widget settings',
+      destination: 'widgets',
+      complete: widgetsCustomized,
+    },
+    {
+      label: 'Create your first announcement',
+      copy: announcementCreated ? 'Announcement saved' : 'Save an announcement for customers',
+      destination: 'announcements',
+      complete: announcementCreated,
+    },
+    {
+      label: 'Confirm your business details',
+      copy: profileComplete ? 'Business details saved' : 'Add a logo and an address or website',
+      destination: 'settings',
+      complete: profileComplete,
+    },
+  ];
+  const setupPercent = (setupTasks.filter((task) => task.complete).length / setupTasks.length) * 100;
+  const nextSetupTask = setupTasks.find((task) => !task.complete);
   const quickNeedsReview =
     !!todayUpdate &&
     (googleHours ||
@@ -1270,7 +1388,7 @@ Implementation requirements:
         </button>
         <ProfileMenu
           name={draft.name}
-          logo={draft.monogram || draft.logo}
+          logo={draft.logo}
           locations={locations}
           selected={selected}
           canCreate={demo || accountBilling.plan === 'business' || !ownsWorkspace}
@@ -1838,7 +1956,7 @@ Implementation requirements:
                       <div className={styles.cardHeading}>
                         <h2>Setup progress</h2>
                         <div className={styles.setupHeadingActions}>
-                          <strong>75% complete</strong>
+                          <strong>{setupPercent}% complete</strong>
                           <button
                             type="button"
                             className={styles.cardIconButton}
@@ -1857,42 +1975,23 @@ Implementation requirements:
                           </button>
                         </div>
                       </div>
-                      <div className={styles.progressTrack}>
-                        <span />
+                      <div
+                        className={styles.progressTrack}
+                        role="progressbar"
+                        aria-label="Setup progress"
+                        aria-valuenow={setupPercent}
+                      >
+                        <span style={{ width: `${setupPercent}%` }} />
                       </div>
                       <div className={styles.checklist}>
-                        {[
-                          [
-                            'Connect your accounts',
-                            'Google, Facebook and Instagram are connected',
-                            'integrations',
-                            true,
-                          ],
-                          [
-                            'Customize your website widgets',
-                            'Your widgets are configured',
-                            'widgets',
-                            true,
-                          ],
-                          [
-                            'Create your first announcement',
-                            'Keep customers updated',
-                            'announcements',
-                            true,
-                          ],
-                          [
-                            'Confirm your business details',
-                            'Add logo, description and contact info',
-                            'settings',
-                            false,
-                          ],
-                        ].map(([label, copy, destination, complete]) => (
-                          <button
-                            key={label as string}
-                            onClick={() => switchTab(destination as string)}
-                          >
-                            <span className={complete ? styles.checkDone : styles.checkPending}>
-                              {complete && <Check size={14} />}
+                        {setupTasks.map(({ label, copy, destination, complete }) => (
+                          <button key={label} onClick={() => switchTab(destination)}>
+                            <span
+                              className={complete ? styles.checkDone : styles.checkPending}
+                              role="img"
+                              aria-label={complete ? 'Complete' : 'Incomplete'}
+                            >
+                              {complete && <Check size={14} aria-hidden="true" />}
                             </span>
                             <span>
                               <strong>{label}</strong>
@@ -1902,19 +2001,18 @@ Implementation requirements:
                           </button>
                         ))}
                       </div>
-                      <div className={styles.recommendation}>
-                        <Sparkles size={19} />
-                        <span>
-                          <strong>Recommended next step</strong>
-                          <small>
-                            Finish your business details to make your widgets and posts more
-                            professional.
-                          </small>
-                        </span>
-                        <button onClick={() => switchTab('settings')}>
-                          Complete setup <ArrowRight size={14} />
-                        </button>
-                      </div>
+                      {nextSetupTask && (
+                        <div className={styles.recommendation}>
+                          <Sparkles size={19} aria-hidden="true" />
+                          <span>
+                            <strong>Recommended next step</strong>
+                            <small>{nextSetupTask.label}</small>
+                          </span>
+                          <button onClick={() => switchTab(nextSetupTask.destination)}>
+                            Continue <ArrowRight size={14} />
+                          </button>
+                        </div>
+                      )}
                     </section>
 
                     <div className={styles.middleColumn}>
@@ -1926,28 +2024,27 @@ Implementation requirements:
                           <button onClick={() => switchTab('integrations')}>Manage</button>
                         </div>
                         <div className={styles.channels}>
-                          {[
-                            [
-                              '/images/google.svg',
-                              'Google Business Profile',
-                              'Hours sync + business updates',
-                            ],
-                            ['/images/facebook.svg', 'Facebook', draft.name],
-                            [
-                              '/images/instagram.svg',
-                              'Instagram',
-                              `@${draft.name.toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
-                            ],
-                          ].map(([src, label, copy]) => (
-                            <div key={label}>
-                              <Image src={src} alt="" width={29} height={29} />
+                          {overviewChannels.map(({ id, icon, label, copy, connected }) => (
+                            <div key={id}>
+                              <Image src={icon} alt="" width={29} height={29} />
                               <span>
                                 <strong>{label}</strong>
                                 <small>{copy}</small>
                               </span>
-                              <em>
-                                <CheckCircle2 size={14} /> Connected
-                              </em>
+                              {connected ? (
+                                <em>
+                                  <CheckCircle2 size={14} aria-hidden="true" /> Connected
+                                </em>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={styles.connectChannel}
+                                  aria-label={`Connect ${label}`}
+                                  onClick={() => switchTab('integrations', id)}
+                                >
+                                  Connect
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -3175,17 +3272,22 @@ Implementation requirements:
                         </select>
                       </label>
                     </div>
-                    <LogoUpload
-                      value={draft.logo}
-                      onChange={(logo) => saveProfileLogo('logo', logo)}
-                      disabled={busy || readonly}
-                    />
-                    <LogoUpload
-                      label="Business monogram"
-                      value={draft.monogram || ''}
-                      onChange={(logo) => saveProfileLogo('monogram', logo)}
-                      disabled={busy || readonly}
-                    />
+                    <div className="profile-logos">
+                      <h4>Logos</h4>
+                      <div className="profile-logo-fields">
+                        <LogoUpload
+                          value={draft.logo}
+                          onChange={(logo) => saveProfileLogo('logo', logo)}
+                          disabled={busy || readonly}
+                        />
+                        <LogoUpload
+                          label="Business wordmark"
+                          value={draft.monogram || ''}
+                          onChange={(logo) => saveProfileLogo('monogram', logo)}
+                          disabled={busy || readonly}
+                        />
+                      </div>
+                    </div>
                   </section>
                   <section className="card padded brand-kit-usage">
                     <h3>Where your brand is used</h3>
@@ -3213,7 +3315,12 @@ Implementation requirements:
               {tab === 'integrations' && (
                 <>
                   <div className="integration-grid">
-                    <section className="card padded connection-card connection-card-google">
+                    <section
+                      id="google-connection"
+                      tabIndex={-1}
+                      aria-label="Google Business Profile connection"
+                      className="card padded connection-card connection-card-google"
+                    >
                       <div className="connection-card-heading">
                         <span className="connection-brand google-brand" aria-hidden="true" />
                         <h2>Google Business Profile</h2>
@@ -3747,13 +3854,24 @@ Implementation requirements:
                       onChange={setDraft}
                       onLogoChange={(logo) => saveProfileLogo('logo', logo)}
                       disabled={busy || readonly}
+                      showLogo={false}
                     />
-                    <LogoUpload
-                      label="Business monogram"
-                      value={draft.monogram || ''}
-                      onChange={(logo) => saveProfileLogo('monogram', logo)}
-                      disabled={busy || readonly}
-                    />
+                    <div className="profile-logos">
+                      <h4>Logos</h4>
+                      <div className="profile-logo-fields">
+                        <LogoUpload
+                          value={draft.logo}
+                          onChange={(logo) => saveProfileLogo('logo', logo)}
+                          disabled={busy || readonly}
+                        />
+                        <LogoUpload
+                          label="Business wordmark"
+                          value={draft.monogram || ''}
+                          onChange={(logo) => saveProfileLogo('monogram', logo)}
+                          disabled={busy || readonly}
+                        />
+                      </div>
+                    </div>
                     <p className="muted">Changes save automatically when you leave this page.</p>
                   </section>
                   <div className="settings-side-column">

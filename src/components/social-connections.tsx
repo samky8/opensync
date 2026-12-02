@@ -21,7 +21,7 @@ type Account = {
   instagramType: string | null;
 };
 
-type Status = {
+export type SocialConnectionStatus = {
   configured: boolean;
   canPublish: boolean;
   accounts: Account[];
@@ -48,7 +48,7 @@ export function SocialConnections({
   demo: boolean;
   readonly: boolean;
 }) {
-  const [status, setStatus] = useState<Status | null>(null);
+  const [status, setStatus] = useState<SocialConnectionStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -107,7 +107,12 @@ export function SocialConnections({
 
   return (
     <>
-      <section className="card padded social-card connection-card connection-card-facebook">
+      <section
+        id="facebook-connection"
+        tabIndex={-1}
+        aria-label="Facebook connection"
+        className="card padded social-card connection-card connection-card-facebook"
+      >
         <div className="connection-card-heading">
           <span className="connection-brand facebook-brand" aria-hidden="true" />
           <h2>Facebook</h2>
@@ -158,7 +163,12 @@ export function SocialConnections({
           </Button>
         ))}
       </section>
-      <section className="card padded social-card connection-card connection-card-instagram">
+      <section
+        id="instagram-connection"
+        tabIndex={-1}
+        aria-label="Instagram connection"
+        className="card padded social-card connection-card connection-card-instagram"
+      >
         <div className="connection-card-heading">
           <span className="connection-brand instagram-brand" aria-hidden="true" />
           <h2>Instagram</h2>
@@ -201,6 +211,13 @@ export function SocialConnections({
           Instagram access is managed through the connected Facebook Page. Personal profiles are not
           supported.
         </p>
+        {!instagramAccounts.length && (
+          <div className="connection-card-actions">
+            <Button variant="outline" disabled={connectDisabled} onClick={connect}>
+              {accounts.length ? 'Reconnect Meta' : 'Connect Meta'} <ArrowUpRight size={16} />
+            </Button>
+          </div>
+        )}
       </section>
       <section className="card padded social-card connection-card connection-card-coming-soon">
         <div className="connection-card-heading">

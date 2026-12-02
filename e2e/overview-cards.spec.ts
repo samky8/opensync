@@ -1,5 +1,30 @@
 import { expect, test } from '@playwright/test';
 
+test('overview progress reflects saved setup and each unlinked channel opens its setup', async ({
+  page,
+}) => {
+  await page.goto('/demo');
+  const progress = page.getByRole('progressbar', { name: 'Setup progress' });
+  await expect(progress).toHaveAttribute('aria-valuenow', '50');
+
+  for (const [provider, section] of [
+    ['Google Business Profile', 'google-connection'],
+    ['Facebook', 'facebook-connection'],
+    ['Instagram', 'instagram-connection'],
+  ]) {
+    await page.getByRole('button', { name: `Connect ${provider}`, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`tab=integrations#${section}$`));
+    await expect(page.getByRole('region', { name: `${provider} connection` })).toBeFocused();
+    await page.goBack();
+  }
+
+  await page.getByRole('button', { name: /Confirm your business details/ }).click();
+  await page.getByRole('button', { name: 'Remove logo', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Business profile saved automatically');
+  await page.goBack();
+  await expect(progress).toHaveAttribute('aria-valuenow', '25');
+});
+
 test('guidance rotates, supports direct selection, and links to the matching screen', async ({ page }) => {
   await page.clock.install();
   await page.goto('/demo');
