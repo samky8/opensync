@@ -26,6 +26,7 @@ import {
   Plus,
   Check,
   CheckCircle2,
+  XCircle,
   ChevronRight,
   ChevronLeft,
   ExternalLink,
@@ -101,6 +102,7 @@ import {
   defaultNotificationPreferences,
   type NotificationPreferences,
 } from '@/lib/notification-preferences';
+import { pendingSystemHealth, type SystemHealth } from '@/lib/system-health';
 type Location = {
   id: string;
   organizationId: string;
@@ -130,6 +132,7 @@ type Detail = {
   jobs: Job[];
   notifications: { id: string; message: string; readAt: string | null }[];
   notificationPreferences: NotificationPreferences;
+  systemHealth: SystemHealth;
   googleConfigured: boolean;
   billingConfigured: boolean;
 };
@@ -389,6 +392,7 @@ export function Dashboard({
     [tab, setTab] = useState('overview'),
     [modal, setModal] = useState(''),
     [busy, setBusy] = useState(false),
+    [healthBusy, setHealthBusy] = useState(false),
     [toast, setToast] = useState(''),
     [error, setError] = useState(''),
     [mobile, setMobile] = useState(false),
@@ -448,6 +452,7 @@ export function Dashboard({
     locationId: string;
     accounts: SocialConnectionStatus['accounts'] | null;
   }>();
+  const [demoSystemHealth, setDemoSystemHealth] = useState<SystemHealth>(pendingSystemHealth);
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved),
     widgetPlanError = /widget customization requires Pro|custom branding requires Pro/i.test(error),
     publishedSchedule = demo ? (pubVersion ? published : null) : detail?.published,
@@ -788,8 +793,7 @@ export function Dashboard({
           setOverviewSocial({ locationId: selected, accounts: data.accounts });
       })
       .catch(() => {
-        if (!controller.signal.aborted)
-          setOverviewSocial({ locationId: selected, accounts: null });
+        if (!controller.signal.aborted) setOverviewSocial({ locationId: selected, accounts: null });
       });
     return () => {
       controller.abort();
@@ -1136,8 +1140,7 @@ Implementation requirements:
   const quickDisabled = busy || readonly || (!demo && detail?.location.id !== selected);
   const currentConnection = detail?.location.id === selected ? detail?.connection : undefined;
   const googleConnected = currentConnection?.status === 'connected' && !!currentConnection.remoteId;
-  const googleHours =
-    !demo && googleConnected && plan !== 'free';
+  const googleHours = !demo && googleConnected && plan !== 'free';
   const social = overviewSocial?.locationId === selected ? overviewSocial : undefined;
   const facebookAccounts = social?.accounts ?? [];
   const instagramAccounts = facebookAccounts.filter((account) => account.instagramId);
@@ -1185,6 +1188,45 @@ Implementation requirements:
         'Link a professional account',
     },
   ];
+  const systemHealth = demo ? demoSystemHealth : (detail?.systemHealth ?? pendingSystemHealth);
+  const healthCooldownSeconds = systemHealth.nextManualAt
+    ? Math.max(
+        0,
+        Math.ceil((new Date(systemHealth.nextManualAt).getTime() - new Date(now).getTime()) / 1000),
+      )
+    : 0;
+  const healthCooldownMinutes = Math.min(5, Math.max(1, Math.ceil(healthCooldownSeconds / 60)));
+  async function runHealthCheck() {
+    if (healthBusy || healthCooldownSeconds > 0) return;
+    setHealthBusy(true);
+    setError('');
+    try {
+      if (demo) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        const checkedAt = new Date().toISOString();
+        setDemoSystemHealth({
+          status: 'healthy',
+          checkedAt,
+          nextManualAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+          channels: [
+            {
+              id: 'website',
+              label: 'Website hours',
+              status: 'consistent',
+              message: 'Published hours are available to your website widgets.',
+            },
+          ],
+        });
+      } else {
+        const health = (await request('/api/health', { id: selected })) as SystemHealth;
+        setDetail((current) => (current ? { ...current, systemHealth: health } : current));
+      }
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setHealthBusy(false);
+    }
+  }
   const accountsConnected = overviewChannels.every((channel) => channel.connected);
   const widgetsCustomized = publishChanges(saved, defaultWidgetSchedule, 'widgets').length > 0;
   const announcementCreated = saved.announcements.length > 0;
@@ -1222,7 +1264,8 @@ Implementation requirements:
       complete: profileComplete,
     },
   ];
-  const setupPercent = (setupTasks.filter((task) => task.complete).length / setupTasks.length) * 100;
+  const setupPercent =
+    (setupTasks.filter((task) => task.complete).length / setupTasks.length) * 100;
   const nextSetupTask = setupTasks.find((task) => !task.complete);
   const quickNeedsReview =
     !!todayUpdate &&
@@ -2048,30 +2091,90 @@ Implementation requirements:
                             </div>
                           ))}
                         </div>
+                        <button
+                          type="button"
+                          className={styles.channelsMore}
+                          onClick={() => switchTab('integrations')}
+                        >
+                          View more
+                        </button>
                       </section>
-                      <section className={`${styles.card} ${styles.healthCard}`}>
-                        <div>
-                          <HeartPulse size={24} aria-hidden="true" />
-                          <span>
-                            <h2>System health</h2>
-                            <strong>All systems running smoothly</strong>
-                          </span>
+                      <section
+                        className={`${styles.card} ${styles.healthCard}`}
+                        aria-labelledby="system-health-heading"
+                      >
+                        <div className={styles.healthHeading}>
+                          <div>
+                            <HeartPulse size={24} aria-hidden="true" />
+                            <span>
+                              <h2 id="system-health-heading">System health</h2>
+                              <strong data-status={systemHealth.status}>
+                                {systemHealth.status === 'healthy'
+                                  ? 'Hours are consistent'
+                                  : systemHealth.status === 'issues'
+                                    ? 'Hours need attention'
+                                    : 'Ready to check your hours'}
+                              </strong>
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void runHealthCheck()}
+                            disabled={healthBusy || healthCooldownSeconds > 0}
+                          >
+                            <RefreshCw size={13} className={healthBusy ? styles.spinning : ''} />
+                            {healthBusy
+                              ? 'Checking…'
+                              : healthCooldownSeconds > 0
+                                ? `Wait ${healthCooldownMinutes}m`
+                                : 'Check now'}
+                          </button>
                         </div>
+                        <p className={styles.healthSchedule}>
+                          Automatic checks run every 6 hours. Manual checks are limited to once
+                          every 5 minutes.
+                        </p>
+                        {systemHealth.channels.length > 0 ? (
+                          <div className={styles.healthResults}>
+                            {systemHealth.channels.map((channel) => {
+                              const issue = channel.status !== 'consistent';
+                              return (
+                                <div key={channel.id} data-issue={issue || undefined}>
+                                  {issue ? (
+                                    <XCircle size={16} aria-label="Issue" />
+                                  ) : (
+                                    <CheckCircle2 size={16} aria-label="Consistent" />
+                                  )}
+                                  <span>
+                                    <strong>{channel.label}</strong>
+                                    <small>{channel.message}</small>
+                                  </span>
+                                  {issue && channel.fixTab && (
+                                    <button onClick={() => switchTab(channel.fixTab!)}>Fix</button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className={styles.healthEmpty}>
+                            Run a check to compare your published website hours with connected hours
+                            channels.
+                          </p>
+                        )}
                         <div className={styles.healthMeta}>
                           <span>
-                            <CheckCircle2 size={14} /> Sync active
+                            {systemHealth.checkedAt
+                              ? `Last checked ${new Intl.DateTimeFormat('en', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                  timeZone: saved.timezone,
+                                }).format(new Date(systemHealth.checkedAt))}`
+                              : 'Not checked yet'}
                           </span>
-                          <span>
-                            <CheckCircle2 size={14} /> No errors
-                          </span>
-                          <span>
-                            <CheckCircle2 size={14} /> Last publish:{' '}
-                            {new Intl.DateTimeFormat('en', {
-                              month: 'short',
-                              day: 'numeric',
-                              timeZone: saved.timezone,
-                            }).format(new Date(now))}
-                          </span>
+                          <span>Facebook and Instagram do not carry synced profile hours.</span>
                         </div>
                       </section>
                     </div>
@@ -3450,7 +3553,8 @@ Implementation requirements:
                             </pre>
                             <p>
                               Compare these hours with your OpenSync schedule in Business hours.
-                              Google hours are shown for reference and are never added to your draft.
+                              Google hours are shown for reference and are never added to your
+                              draft.
                             </p>
                           </details>
                         </div>

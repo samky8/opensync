@@ -7,6 +7,7 @@ import { scheduleSchema, type Plan } from './domain';
 import { freeAccountBilling, type AccountBilling } from './trial';
 import { bearerToken } from './mobile-auth';
 import { preferencesFromMask } from './notification-preferences';
+import type { HoursChannelHealth } from './system-health';
 export const appUrl = () => process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 export const googleConfigured = () =>
   !!(
@@ -143,41 +144,56 @@ export async function dashboardData() {
 export async function detail(id: string) {
   const { location, role, user } = await locationAccess(id);
   const account = accountEntitlementsFor(user.id);
-  const [history, destinations, connection, notes, plan, publication, accountBilling, preferences] =
-    await Promise.all([
-      db()
-        .select()
-        .from(t.activity)
-        .where(eq(t.activity.locationId, id))
-        .orderBy(desc(t.activity.createdAt))
-        .limit(30),
-      db()
-        .select()
-        .from(t.jobs)
-        .where(eq(t.jobs.locationId, id))
-        .orderBy(desc(t.jobs.createdAt))
-        .limit(30),
-      db()
-        .select({ status: t.connections.status, remoteId: t.connections.remoteId })
-        .from(t.connections)
-        .where(eq(t.connections.locationId, id)),
-      db()
-        .select()
-        .from(t.notifications)
-        .where(eq(t.notifications.organizationId, location.organizationId))
-        .orderBy(desc(t.notifications.createdAt))
-        .limit(20),
-      role === 'owner' ? account : entitlementsFor(location.organizationId),
-      db()
-        .select({ snapshot: t.revisions.snapshot })
-        .from(t.revisions)
-        .where(
-          and(eq(t.revisions.locationId, id), eq(t.revisions.version, location.publishedVersion)),
-        )
-        .limit(1),
-      account,
-      db().select().from(t.preferences).where(eq(t.preferences.userId, user.id)).limit(1),
-    ]);
+  const [
+    history,
+    destinations,
+    connection,
+    notes,
+    plan,
+    publication,
+    accountBilling,
+    preferences,
+    healthChecks,
+  ] = await Promise.all([
+    db()
+      .select()
+      .from(t.activity)
+      .where(eq(t.activity.locationId, id))
+      .orderBy(desc(t.activity.createdAt))
+      .limit(30),
+    db()
+      .select()
+      .from(t.jobs)
+      .where(eq(t.jobs.locationId, id))
+      .orderBy(desc(t.jobs.createdAt))
+      .limit(30),
+    db()
+      .select({ status: t.connections.status, remoteId: t.connections.remoteId })
+      .from(t.connections)
+      .where(eq(t.connections.locationId, id)),
+    db()
+      .select()
+      .from(t.notifications)
+      .where(eq(t.notifications.organizationId, location.organizationId))
+      .orderBy(desc(t.notifications.createdAt))
+      .limit(20),
+    role === 'owner' ? account : entitlementsFor(location.organizationId),
+    db()
+      .select({ snapshot: t.revisions.snapshot })
+      .from(t.revisions)
+      .where(
+        and(eq(t.revisions.locationId, id), eq(t.revisions.version, location.publishedVersion)),
+      )
+      .limit(1),
+    account,
+    db().select().from(t.preferences).where(eq(t.preferences.userId, user.id)).limit(1),
+    db()
+      .select()
+      .from(t.notificationChecks)
+      .where(eq(t.notificationChecks.locationId, id))
+      .limit(1),
+  ]);
+  const healthCheck = healthChecks[0];
   return {
     location: { ...location, draft: scheduleSchema.parse(location.draft) },
     published: publication[0] ? scheduleSchema.parse(publication[0].snapshot) : null,
@@ -187,6 +203,16 @@ export async function detail(id: string) {
     connection: connection[0] || null,
     notifications: notes,
     notificationPreferences: preferencesFromMask(preferences[0]?.emailNotifications),
+    systemHealth: healthCheck
+      ? {
+          status: healthCheck.hoursStatus,
+          checkedAt: healthCheck.hoursCheckedAt?.toISOString() ?? null,
+          nextManualAt: healthCheck.manualCheckedAt
+            ? new Date(healthCheck.manualCheckedAt.getTime() + 5 * 60 * 1000).toISOString()
+            : null,
+          channels: healthCheck.hoursResults as HoursChannelHealth[],
+        }
+      : { status: 'pending', checkedAt: null, nextManualAt: null, channels: [] },
     plan: plan.plan,
     trial: plan.trial,
     accountBilling,

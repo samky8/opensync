@@ -235,4 +235,18 @@ export const notificationChecks = pgTable('notification_checks', {
     .primaryKey()
     .references(() => locations.id, { onDelete: 'cascade' }),
   hoursCheckedAt: timestamp('hours_checked_at', { withTimezone: true }),
+  manualCheckedAt: timestamp('manual_checked_at', { withTimezone: true }),
+  hoursStatus: text('hours_status').notNull().default('pending'),
+  hoursResults: jsonb('hours_results')
+    .$type<
+      {
+        id: 'website' | 'google';
+        label: string;
+        status: 'consistent' | 'inconsistent' | 'error';
+        message: string;
+        fixTab?: 'hours' | 'integrations';
+      }[]
+    >()
+    .notNull()
+    .default([]),
 });

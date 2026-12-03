@@ -45,6 +45,7 @@ vi.mock('../src/lib/google', async (importOriginal) => {
 import { POST, GET as manageGet } from '../src/app/api/manage/route';
 import { GET as publicGet } from '../src/app/api/public/[id]/route';
 import { GET as cron } from '../src/app/api/cron/route';
+import { POST as healthCheck } from '../src/app/api/health/route';
 import { defaultSchedule, resetWidgetToDefaults } from '../src/lib/domain';
 import { POST as claimTrial } from '../src/app/api/trial/route';
 import { POST as billing } from '../src/app/api/billing/route';
@@ -108,6 +109,7 @@ beforeAll(async () => {
   );
   await pg.exec(await readFile('migrations/007_account_billing.sql', 'utf8'));
   await pg.exec(await readFile('migrations/008_notification_settings.sql', 'utf8'));
+  await pg.exec(await readFile('migrations/009_system_health.sql', 'utf8'));
   await pg.query(
     'insert into auth.users(id,email,email_confirmed_at) values($1,$2,now()),($3,$4,now())',
     [shared.user, 'test@example.com', '22222222-2222-4222-8222-222222222222', 'other@example.com'],
@@ -590,6 +592,48 @@ describe('real SQL application flows', () => {
     await expect(
       pg.query("update revisions set snapshot='{}' where location_id=$1", [id]),
     ).rejects.toThrow(/immutable/);
+  });
+  it('persists real channel health results and enforces the manual five-minute cooldown', async () => {
+    await pg.query(
+      "insert into connections(location_id,encrypted_tokens,remote_id,status) values($1,'test-only','locations/123','connected') on conflict(location_id) do update set remote_id=excluded.remote_id,status=excluded.status",
+      [id],
+    );
+    await pg.query('delete from notification_checks where location_id=$1', [id]);
+    shared.googleCalls.length = 0;
+    const scan = () =>
+      healthCheck(
+        new Request('http://localhost:3000/api/health', {
+          method: 'POST',
+          headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+          body: JSON.stringify({ id }),
+        }),
+      );
+
+    const first = await scan();
+    expect(first.status).toBe(200);
+    const result = await first.json();
+    expect(result).toMatchObject({
+      status: 'issues',
+      channels: [
+        { id: 'website', status: 'consistent' },
+        { id: 'google', status: 'inconsistent', fixTab: 'hours' },
+      ],
+    });
+    expect(shared.googleCalls.at(-1)?.path).toContain('readMask=regularHours,specialHours');
+    expect(
+      (
+        await pg.query(
+          'select hours_status,hours_results from notification_checks where location_id=$1',
+          [id],
+        )
+      ).rows[0],
+    ).toMatchObject({ hours_status: 'issues' });
+
+    const second = await scan();
+    expect(second.status).toBe(429);
+    expect(await second.json()).toMatchObject({
+      error: 'Please wait 5 minutes before running another scan.',
+    });
   });
   it('deduplicates Christmas reminders, honors opt-outs at delivery time and sends opted-in email', async () => {
     const preferences = {

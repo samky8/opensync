@@ -7,6 +7,7 @@ import * as t from '@/db/schema';
 import { localDate, scheduleSchema } from '@/lib/domain';
 import { assertGoogle, googleAccess, GoogleError, googleFetch, googleHours } from '@/lib/google';
 import { notificationBits } from '@/lib/notification-preferences';
+import type { HoursChannelHealth, SystemHealth } from '@/lib/system-health';
 
 type EmailKind = 'hours_discrepancy' | 'upcoming_holiday' | 'publishing_issue' | 'weekly_summary';
 type Executor = Pick<ReturnType<typeof db>, 'execute'>;
@@ -187,21 +188,67 @@ async function checkUpcomingHolidays(now: Date) {
   return queued;
 }
 
-async function checkOneHoursDiscrepancy(now: Date) {
-  try {
-    assertGoogle();
-  } catch {
-    return 0;
+type ClaimedHealthCheck = {
+  id: string;
+  organization_id: string;
+  published_version: number;
+  snapshot: unknown | null;
+  remote_id: string | null;
+  connection_status: string | null;
+};
+
+const manualCooldownMs = 5 * 60 * 1000;
+
+export class HealthCheckCooldownError extends Error {
+  constructor(public nextManualAt: Date) {
+    super('Please wait 5 minutes before running another scan.');
   }
-  const claimed = await db().transaction(async (tx) => {
+}
+
+async function claimHealthCheck(
+  now: Date,
+  locationId?: string,
+): Promise<ClaimedHealthCheck | null> {
+  return db().transaction(async (tx) => {
+    if (locationId) {
+      await tx.execute(sql`
+        insert into notification_checks(location_id) values(${locationId})
+        on conflict(location_id) do nothing
+      `);
+      const checks = await tx.execute(sql`
+        select manual_checked_at from notification_checks
+        where location_id=${locationId} for update
+      `);
+      const previous = checks[0]?.manual_checked_at
+        ? new Date(String(checks[0].manual_checked_at))
+        : null;
+      if (previous && previous.getTime() + manualCooldownMs > now.getTime())
+        throw new HealthCheckCooldownError(new Date(previous.getTime() + manualCooldownMs));
+      await tx.execute(sql`
+        update notification_checks
+        set hours_checked_at=${now}, manual_checked_at=${now}, hours_status='pending'
+        where location_id=${locationId}
+      `);
+      const rows = await tx.execute(sql`
+        select l.id, l.organization_id, l.published_version, r.snapshot,
+          c.remote_id, c.status as connection_status
+        from locations l
+        left join revisions r on r.location_id=l.id and r.version=l.published_version
+        left join connections c on c.location_id=l.id
+        where l.id=${locationId}
+      `);
+      return (rows[0] as ClaimedHealthCheck | undefined) ?? null;
+    }
+
     const rows = await tx.execute(sql`
-      select l.id, l.organization_id, l.published_version, r.snapshot, c.remote_id
+      select l.id, l.organization_id, l.published_version, r.snapshot,
+        c.remote_id, c.status as connection_status
       from locations l
-      join connections c on c.location_id=l.id and c.status='connected' and c.remote_id is not null
       join revisions r on r.location_id=l.id and r.version=l.published_version
+      left join connections c on c.location_id=l.id
       left join notification_checks nc on nc.location_id=l.id
       where l.published_version > 0
-        and (nc.hours_checked_at is null or nc.hours_checked_at < now()-interval '23 hours')
+        and (nc.hours_checked_at is null or nc.hours_checked_at < now()-interval '5 hours 55 minutes')
         and not exists (
           select 1 from jobs j where j.revision_id=r.id and j.destination='google'
             and j.status in ('queued','retry') and j.created_at>now()-interval '1 hour'
@@ -211,62 +258,156 @@ async function checkOneHoursDiscrepancy(now: Date) {
     `);
     if (!rows[0]) return null;
     await tx.execute(sql`
-      insert into notification_checks(location_id, hours_checked_at) values(${String(rows[0].id)}, ${now})
-      on conflict(location_id) do update set hours_checked_at=excluded.hours_checked_at
+      insert into notification_checks(location_id, hours_checked_at, hours_status)
+      values(${String(rows[0].id)}, ${now}, 'pending')
+      on conflict(location_id) do update
+      set hours_checked_at=excluded.hours_checked_at, hours_status='pending'
     `);
-    return rows[0];
+    return rows[0] as ClaimedHealthCheck;
   });
+}
+
+async function completeHealthCheck(
+  claimed: ClaimedHealthCheck,
+  now: Date,
+): Promise<{ health: SystemHealth; notificationQueued: number }> {
+  const channels: HoursChannelHealth[] = [];
+  let notificationQueued = 0;
+  if (!claimed.snapshot || claimed.published_version < 1) {
+    channels.push({
+      id: 'website',
+      label: 'Website hours',
+      status: 'inconsistent',
+      message: 'No hours have been published to your website widgets.',
+      fixTab: 'hours',
+    });
+  } else {
+    channels.push({
+      id: 'website',
+      label: 'Website hours',
+      status: 'consistent',
+      message: 'Published hours are available to your website widgets.',
+    });
+  }
+
+  if (claimed.connection_status === 'reconnect') {
+    channels.push({
+      id: 'google',
+      label: 'Google Business Profile',
+      status: 'error',
+      message: 'Reconnect Google before its hours can be checked.',
+      fixTab: 'integrations',
+    });
+  } else if (claimed.connection_status === 'connected' && claimed.remote_id) {
+    if (!claimed.snapshot) {
+      channels.push({
+        id: 'google',
+        label: 'Google Business Profile',
+        status: 'inconsistent',
+        message: 'Publish website hours before comparing them with Google.',
+        fixTab: 'hours',
+      });
+    } else {
+      try {
+        assertGoogle();
+        const schedule = scheduleSchema.parse(claimed.snapshot);
+        const { connection, token } = await googleAccess(claimed.id);
+        if (connection.status !== 'connected' || connection.remoteId !== claimed.remote_id)
+          throw new GoogleError(401);
+        const remote = (await googleFetch(
+          `https://mybusinessbusinessinformation.googleapis.com/v1/${connection.remoteId}?readMask=regularHours,specialHours`,
+          token,
+        )) as {
+          regularHours?: { periods?: unknown[] };
+          specialHours?: { specialHourPeriods?: unknown[] };
+        };
+        const today = localDate(schedule.timezone, now);
+        const expected = normalizedGoogleHours(googleHours(schedule), today);
+        const actual = normalizedGoogleHours(remote, today);
+        if (plain(expected) === plain(actual)) {
+          channels.push({
+            id: 'google',
+            label: 'Google Business Profile',
+            status: 'consistent',
+            message: 'Hours match your published website schedule.',
+          });
+        } else {
+          channels.push({
+            id: 'google',
+            label: 'Google Business Profile',
+            status: 'inconsistent',
+            message: 'Google hours differ from your published website schedule.',
+            fixTab: 'hours',
+          });
+          notificationQueued = Number(
+            await queueNotification(db(), {
+              organizationId: claimed.organization_id,
+              locationId: claimed.id,
+              kind: 'hours_discrepancy',
+              dedupeKey: `hours:${claimed.id}:${claimed.published_version}:${digest(actual)}`,
+              message: `Google and your website show different hours for ${schedule.name}.`,
+              subject: `Hours differ for ${schedule.name}`,
+              body: `Google and your website show different hours for ${schedule.name}.\n\nReview the current schedule and publish again, or reconnect Google if the difference is unexpected.`,
+            }),
+          );
+        }
+      } catch (error) {
+        const reconnect = error instanceof GoogleError && error.status === 401;
+        channels.push({
+          id: 'google',
+          label: 'Google Business Profile',
+          status: 'error',
+          message: reconnect
+            ? 'Google access expired. Reconnect it to resume checks.'
+            : 'Google hours could not be checked. Try again shortly.',
+          fixTab: 'integrations',
+        });
+        if (reconnect) {
+          await db()
+            .update(t.connections)
+            .set({ status: 'reconnect', updatedAt: now })
+            .where(
+              sql`${t.connections.locationId}=${claimed.id} and ${t.connections.remoteId}=${claimed.remote_id}`,
+            );
+        } else {
+          console.error('hours_health_check_failed', {
+            providerStatus: error instanceof GoogleError ? error.status : undefined,
+          });
+        }
+      }
+    }
+  }
+
+  const status = channels.every((channel) => channel.status === 'consistent')
+    ? 'healthy'
+    : 'issues';
+  await db()
+    .update(t.notificationChecks)
+    .set({ hoursStatus: status, hoursResults: channels })
+    .where(sql`${t.notificationChecks.locationId}=${claimed.id}`);
+  return {
+    health: {
+      status,
+      checkedAt: now.toISOString(),
+      nextManualAt: new Date(now.getTime() + manualCooldownMs).toISOString(),
+      channels,
+    },
+    notificationQueued,
+  };
+}
+
+export async function runManualHoursHealthCheck(locationId: string, now = new Date()) {
+  const claimed = await claimHealthCheck(now, locationId);
+  if (!claimed) throw new Error('Location not found or access denied');
+  return (await completeHealthCheck(claimed, now)).health;
+}
+
+async function checkOneHoursDiscrepancy(now: Date) {
+  const claimed = await claimHealthCheck(now);
   if (!claimed) return 0;
   try {
-    const schedule = scheduleSchema.parse(claimed.snapshot);
-    const { connection, token } = await googleAccess(String(claimed.id));
-    if (connection.status !== 'connected' || connection.remoteId !== claimed.remote_id) return 0;
-    const remote = (await googleFetch(
-      `https://mybusinessbusinessinformation.googleapis.com/v1/${connection.remoteId}?readMask=regularHours,specialHours`,
-      token,
-    )) as {
-      regularHours?: { periods?: unknown[] };
-      specialHours?: { specialHourPeriods?: unknown[] };
-    };
-    const today = localDate(schedule.timezone, now);
-    const expected = normalizedGoogleHours(googleHours(schedule), today);
-    const actual = { regularHours: remote.regularHours, specialHours: remote.specialHours };
-    const normalizedActual = normalizedGoogleHours(actual, today);
-    if (plain(expected) === plain(normalizedActual)) return 0;
-    const message = `Google and your website show different hours for ${schedule.name}.`;
-    return Number(
-      await queueNotification(db(), {
-        organizationId: String(claimed.organization_id),
-        locationId: String(claimed.id),
-        kind: 'hours_discrepancy',
-        dedupeKey: `hours:${claimed.id}:${claimed.published_version}:${digest(normalizedActual)}`,
-        message,
-        subject: `Hours differ for ${schedule.name}`,
-        body: `${message}\n\nReview the current schedule and publish again, or reconnect Google if the difference is unexpected.`,
-      }),
-    );
+    return (await completeHealthCheck(claimed, now)).notificationQueued;
   } catch (error) {
-    if (error instanceof GoogleError && error.status === 401) {
-      return db().transaction(async (tx) => {
-        const changed = await tx.execute(sql`
-          update connections set status='reconnect', updated_at=now()
-          where location_id=${String(claimed.id)} and remote_id=${String(claimed.remote_id)}
-            and status='connected' and updated_at<=${now}
-          returning location_id
-        `);
-        if (!changed.length) return 0;
-        await queueNotification(tx, {
-          organizationId: String(claimed.organization_id),
-          locationId: String(claimed.id),
-          kind: 'publishing_issue',
-          dedupeKey: `google-reconnect:${claimed.id}:${now.toISOString()}`,
-          message: 'Google Business Profile needs to be reconnected.',
-          subject: 'Reconnect Google Business Profile',
-          body: 'Google no longer authorizes OpenSync to access your Business Profile. Reconnect it in OpenSync to restore access.',
-        });
-        return 0;
-      });
-    }
     console.error('notification_hours_check_failed', {
       providerStatus: error instanceof GoogleError ? error.status : undefined,
     });
@@ -337,7 +478,7 @@ async function checkSocialPublishingIssues(now: Date) {
 export async function runNotificationChecks(now = new Date()) {
   const [holidays, discrepancyResults, summaries, socialIssues] = await Promise.all([
     checkUpcomingHolidays(now),
-    Promise.all(Array.from({ length: 5 }, () => checkOneHoursDiscrepancy(now))),
+    Promise.all(Array.from({ length: 10 }, () => checkOneHoursDiscrepancy(now))),
     queueWeeklySummaries(now),
     checkSocialPublishingIssues(now),
   ]);

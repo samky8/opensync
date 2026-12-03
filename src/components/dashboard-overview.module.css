@@ -86,14 +86,32 @@
 .channels em { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid #bce9cd; border-radius: 7px; background: #ecfbf2; color: #19743f; font-size: 10px; font-style: normal; font-weight: 700; }
 .channels .connectChannel { min-height: 32px; padding: 5px 9px; border: 1px solid #ddd6ff; border-radius: 7px; background: #f4f0ff; color: #503ae3; font-size: 10px; font-weight: 700; }
 .channels .connectChannel:hover { background: #eae3ff; }
+.channelsMore { margin: 0 20px 16px; padding: 0; border: 0; background: transparent; color: #503ae3; font-size: 11px; font-weight: 700; }
+.channelsMore:hover { text-decoration: underline; }
 .healthCard { padding: 17px 20px; }
-.healthCard > div:first-child { display: flex; align-items: center; gap: 10px; }
-.healthCard > div:first-child > svg { color: #4933d0; }
+.healthHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.healthHeading > div { display: flex; align-items: center; gap: 10px; }
+.healthHeading > div > svg { color: #4933d0; }
+.healthHeading > button, .healthResults button { display: inline-flex; min-height: 31px; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid #d9d4fa; border-radius: 7px; background: #f4f1ff; color: #503ae3; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.healthHeading > button:disabled { cursor: not-allowed; opacity: .62; }
 .healthCard h2 { margin-bottom: 7px; }
 .healthCard strong { color: #16823f; font-size: 12px; }
-.healthMeta { display: flex; justify-content: space-between; gap: 9px; margin-top: 19px; color: #323859; font-size: 10px; }
-.healthMeta span { display: inline-flex; align-items: center; gap: 5px; }
-.healthMeta svg { color: #16a25b; }
+.healthCard strong[data-status='issues'] { color: #bf2f37; }
+.healthCard strong[data-status='pending'] { color: #4c5271; }
+.healthSchedule, .healthEmpty { margin: 12px 0 0; color: #626783; font-size: 9px; line-height: 1.5; }
+.healthResults { display: grid; gap: 7px; margin-top: 13px; }
+.healthResults > div { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 7px; padding: 9px; border: 1px solid #d8eadf; border-radius: 9px; background: #f6fcf8; }
+.healthResults > div[data-issue='true'] { border-color: #f0c8cc; background: #fff7f7; }
+.healthResults > div > svg { color: #16894a; }
+.healthResults > div[data-issue='true'] > svg { color: #d13742; }
+.healthResults span { min-width: 0; }
+.healthResults strong, .healthResults small { display: block; }
+.healthResults small { margin-top: 2px; color: #5d6380; font-size: 9px; line-height: 1.35; }
+.healthResults button { min-height: 28px; background: #fff; }
+.healthMeta { display: flex; justify-content: space-between; gap: 9px; margin-top: 12px; color: #555b78; font-size: 9px; line-height: 1.4; }
+.healthMeta span:last-child { max-width: 55%; text-align: right; }
+.spinning { animation: health-spin .8s linear infinite; }
+@keyframes health-spin { to { transform: rotate(360deg); } }
 .scheduleCard .cardHeading { padding-bottom: 8px; }
 .weekList { display: grid; gap: 2px; padding: 0 12px 12px; }
 .weekList > div { display: grid; min-height: 23px; grid-template-columns: 55px 1fr; align-items: center; padding: 3px 10px; color: #4e5577; font-size: 10px; }
@@ -120,13 +138,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tipTrack { transition: none; }
+  .spinning { animation: none; }
 }
 @container (max-width: 1000px) {
   .dashboardGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rightColumn { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .actionGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
 @container (max-width: 650px) {
   .greeting { margin-top: 4px; }
   .greeting h1 { font-size: 25px; }

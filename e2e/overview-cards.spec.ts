@@ -25,6 +25,18 @@ test('overview progress reflects saved setup and each unlinked channel opens its
   await expect(progress).toHaveAttribute('aria-valuenow', '25');
 });
 
+test('connected channels links to the connections page', async ({ page }) => {
+  await page.goto('/demo');
+
+  const channelsCard = page
+    .getByRole('heading', { name: 'Connected channels' })
+    .locator('xpath=ancestor::section');
+  await channelsCard.getByRole('button', { name: 'View more', exact: true }).click();
+
+  await expect(page).toHaveURL(/tab=integrations/);
+  await expect(page.getByRole('heading', { name: 'Connections', exact: true })).toBeVisible();
+});
+
 test('guidance rotates, supports direct selection, and links to the matching screen', async ({ page }) => {
   await page.clock.install();
   await page.goto('/demo');
@@ -73,4 +85,18 @@ test('dismissing setup fills the space and lasts for the tab session', async ({ 
   const freshPage = await page.context().newPage();
   await freshPage.goto('/demo');
   await expect(freshPage.getByRole('heading', { name: 'Setup progress' })).toBeVisible();
+});
+
+test('manual health checks show real channel results and enforce the cooldown', async ({ page }) => {
+  await page.goto('/demo');
+  const health = page
+    .getByRole('heading', { name: 'System health' })
+    .locator('xpath=ancestor::section');
+
+  await expect(health.getByText('Ready to check your hours')).toBeVisible();
+  await health.getByRole('button', { name: 'Check now' }).click();
+  await expect(health.getByText('Hours are consistent')).toBeVisible();
+  await expect(health.getByText('Website hours', { exact: true })).toBeVisible();
+  await expect(health.getByRole('button', { name: 'Wait 5m' })).toBeDisabled();
+  await expect(health.getByText(/Automatic checks run every 6 hours/)).toBeVisible();
 });
