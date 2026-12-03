@@ -1,6 +1,6 @@
 import { db } from '@/db';
 import * as t from '@/db/schema';
-import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, isNotNull, lte, sql } from 'drizzle-orm';
 import { assertGoogle, validState } from '@/lib/google';
 import { processGoogleJob } from '@/lib/google-publishing';
 import { runNotificationChecks, sendOneNotificationEmail } from '@/lib/notification-system';
