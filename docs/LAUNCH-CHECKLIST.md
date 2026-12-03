@@ -27,14 +27,15 @@
 - [ ] Production SMTP for verification and recovery messages; tested deliverability.
 - [ ] Stripe keys, signed endpoint, exact CAD prices, configured Billing Portal.
 - [ ] Google OAuth client, encryption key, consent settings, scopes, selected business location.
-- [ ] Authenticated minute-level scheduler and secret.
+- [ ] Authenticated recovery scheduler and secret.
 - [ ] Run credential-gated browser onboarding/public-embed test. It is skipped without a dedicated verified test account.
 - [ ] Test real payments, cancellations, duplicate/out-of-order webhooks, OAuth refresh/revocation, and live Google API requests.
 
-## Google approval required
+## Google Business Profile rollout
 
-- [ ] Business Profile API project approval and usable quota.
-- [ ] Account Management and Business Information APIs enabled.
+- [x] Google approved Cloud project `587853963906` and assigned a default quota of 300 queries per minute.
+- [ ] Verify usable API quota and an authorized location on the production OAuth client.
+- [ ] My Business Business Information API enabled in Cloud Console.
 - [ ] OAuth verification/consent review as applicable to the production audience.
 - [ ] Verify submitted hours in the provider response and separately inspect public visibility. Do not convert accepted API responses into claims of confirmed Maps visibility.
 

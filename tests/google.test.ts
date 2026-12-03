@@ -6,6 +6,7 @@ vi.mock('../src/lib/server', () => ({
 }));
 import {
   googleHours,
+  googleHoursUpdate,
   validState,
   encrypt,
   decrypt,
@@ -57,5 +58,25 @@ describe('Google contract', () => {
     });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 403 })));
     await expect(googleFetch('https://example.com', 'secret')).rejects.toBeInstanceOf(GoogleError);
+  });
+  it('checks Google limits before queuing a listing update', () => {
+    const schedule = defaultSchedule();
+    schedule.exceptions = [
+      {
+        id: 'night',
+        start: '2026-12-25',
+        end: '2026-12-25',
+        label: 'Christmas',
+        intervals: [{ open: '20:00', close: '12:00' }],
+      },
+    ];
+    expect(() => googleHoursUpdate(schedule)).toThrow(/end before noon/);
+    schedule.exceptions[0].intervals[0].close = '11:59';
+    expect(googleHoursUpdate(schedule).specialHours.specialHourPeriods[0]).toMatchObject({
+      endDate: { year: 2026, month: 12, day: 26 },
+      closeTime: { hours: 11, minutes: 59 },
+    });
+    schedule.weekly = schedule.weekly.map(() => []);
+    expect(() => googleHoursUpdate(schedule)).toThrow(/regular opening hours/);
   });
 });

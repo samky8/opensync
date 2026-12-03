@@ -246,6 +246,14 @@ async function request(path: string, body: unknown) {
   if (!response.ok) throw new Error(result.error || 'Could not complete request');
   return result;
 }
+function googleClock(time?: { hours?: number; minutes?: number }) {
+  return [time?.hours ?? 0, time?.minutes ?? 0]
+    .map((part) => String(part).padStart(2, '0'))
+    .join(':');
+}
+function googleDate({ year, month, day }: { year: number; month: number; day: number }) {
+  return [year, month, day].map((part) => String(part).padStart(2, '0')).join('-');
+}
 function Modal({
   children,
   onClose,
@@ -416,6 +424,8 @@ export function Dashboard({
       {
         name: string;
         title: string;
+        storeCode?: string;
+        storefrontAddress?: { addressLines?: string[]; locality?: string };
         regularHours?: {
           periods?: {
             openDay: string;
@@ -992,6 +1002,10 @@ export function Dashboard({
         key,
         scope,
         google: includeGoogle,
+        googleRemoteId:
+          includeGoogle && detail?.location.id === selected
+            ? detail.connection?.remoteId
+            : undefined,
         publishedVersion: pubVersion,
       });
       await refresh(true);
@@ -1140,7 +1154,9 @@ Implementation requirements:
   const quickDisabled = busy || readonly || (!demo && detail?.location.id !== selected);
   const currentConnection = detail?.location.id === selected ? detail?.connection : undefined;
   const googleConnected = currentConnection?.status === 'connected' && !!currentConnection.remoteId;
-  const googleHours = !demo && googleConnected && plan !== 'free';
+  const selectedGoogleLocation = googleLocations.find((location) => location.name === remote);
+  const googleHours =
+    !demo && detail?.googleConfigured === true && googleConnected && plan !== 'free';
   const social = overviewSocial?.locationId === selected ? overviewSocial : undefined;
   const facebookAccounts = social?.accounts ?? [];
   const instagramAccounts = facebookAccounts.filter((account) => account.instagramId);
@@ -1614,7 +1630,7 @@ Implementation requirements:
               </button>
             </div>
           )}
-          {onboarding ? (
+          {onboarding && tab !== 'integrations' ? (
             <>
               <div className="page-heading">
                 <div>
@@ -1736,17 +1752,32 @@ Implementation requirements:
                     </div>
                     <h2>Meet your customers on Google.</h2>
                     <p className="muted">
-                      Automatic Google sync is paused. Connecting a profile requires Pro, approved
-                      API access, and your authorization. You can connect later.
+                      Connect the Google account that manages your listing. You can choose to send
+                      your hours to Google when you publish.
                     </p>
                     <div className="notice">
                       {detail?.googleConfigured
-                        ? 'Google integration is configured. Upgrade to Pro to connect.'
-                        : 'Google integration is not configured yet. Your website features will still work.'}
+                        ? plan === 'free'
+                          ? 'Google Business Profile is included with Pro and Business.'
+                          : googleConnected
+                            ? 'Your Google listing is connected.'
+                            : 'Choose your business location after authorizing OpenSync.'
+                        : 'Google connection is unavailable on this deployment.'}
                     </div>
                     {detail?.googleConfigured && plan !== 'free' && (
-                      <Button onClick={connect} disabled={busy || demo}>
-                        Connect Google
+                      <Button
+                        onClick={
+                          currentConnection && currentConnection.status !== 'reconnect'
+                            ? () => switchTab('integrations', 'google-connection')
+                            : connect
+                        }
+                        disabled={busy || demo || readonly}
+                      >
+                        {googleConnected
+                          ? 'View Google connection'
+                          : currentConnection?.status === 'select_location'
+                            ? 'Choose Google location'
+                            : 'Connect Google'}
                       </Button>
                     )}
                     <div className="modal-actions">
@@ -3417,6 +3448,11 @@ Implementation requirements:
               )}
               {tab === 'integrations' && (
                 <>
+                  {onboarding && (
+                    <Button variant="outline" onClick={() => switchTab('overview')}>
+                      Return to setup
+                    </Button>
+                  )}
                   <div className="integration-grid">
                     <section
                       id="google-connection"
@@ -3432,29 +3468,33 @@ Implementation requirements:
                         </span>
                       </div>
                       <p className="muted">
-                        Automatic Google updates are paused. You can still manage your website
-                        widgets and create social content.
+                        Connect a listing to publish regular and special hours to Google Search and
+                        Maps.
                       </p>
                       <div className="connection-detail-row">
                         <Info size={18} />
                         <span>
                           <strong>
-                            {detail?.connection?.status === 'connected'
-                              ? 'Connected: '
-                              : detail?.googleConfigured
-                                ? 'Ready to connect: '
-                                : 'Setup required: '}
+                            {!detail?.googleConfigured
+                              ? 'Unavailable. '
+                              : googleConnected
+                                ? 'Connected. '
+                                : ''}
                           </strong>
-                          {detail?.connection?.status === 'connected'
-                            ? 'Automatic sync is paused until a scheduler is enabled.'
-                            : detail?.googleConfigured
-                              ? 'Sign in with the Google account that manages this business.'
-                              : 'Google credentials and approved Business Profile API access.'}
+                          {!detail?.googleConfigured
+                            ? 'Google connection is unavailable on this deployment.'
+                            : googleConnected
+                              ? `Google location ${currentConnection.remoteId!.replace('locations/', '')}. Select Google when you publish to send your hours.`
+                              : currentConnection?.status === 'select_location'
+                                ? 'Choose the Google listing you want to connect.'
+                                : 'Sign in with the Google account that manages this business.'}
                         </span>
                       </div>
                       <div className="connection-card-actions">
                         <Button
-                          disabled={demo || plan === 'free' || busy || !detail?.googleConfigured}
+                          disabled={
+                            demo || readonly || plan === 'free' || busy || !detail?.googleConfigured
+                          }
                           onClick={connect}
                         >
                           {detail?.connection ? 'Reconnect Google' : 'Connect Google'}
@@ -3475,23 +3515,30 @@ Implementation requirements:
                           </a>
                         )}
                       </div>
-                      {detail?.connection && (
+                      {currentConnection && !readonly && (
                         <>
                           <Button
                             variant="outline"
-                            disabled={plan === 'free' || busy}
+                            disabled={
+                              !detail?.googleConfigured ||
+                              plan === 'free' ||
+                              busy ||
+                              currentConnection.status === 'reconnect'
+                            }
                             onClick={() =>
                               act(async () => {
-                                const r = await fetch(`/api/google/locations?id=${selected}`);
+                                const r = await fetch(`/api/google/locations?id=${selected}`, {
+                                  cache: 'no-store',
+                                });
                                 const data = await r.json();
                                 if (!r.ok) throw new Error(data.error);
                                 setGoogleDiscoveryLocation(selected);
-                                setRemote('');
+                                setRemote(currentConnection.remoteId ?? '');
                                 setGoogleLocations(data.locations);
                               })
                             }
                           >
-                            Choose / compare location
+                            {googleConnected ? 'Choose or compare location' : 'Choose location'}
                           </Button>
                           <Button
                             variant="ghost"
@@ -3512,6 +3559,12 @@ Implementation requirements:
                           </Button>
                         </>
                       )}
+                      {googleDiscoveryLocation === selected && googleLocations.length === 0 && (
+                        <p className="muted">
+                          This Google account has no manageable Business Profile locations.
+                          Reconnect with the account that manages your listing.
+                        </p>
+                      )}
                       {googleDiscoveryLocation === selected && googleLocations.length > 0 && (
                         <div className="google-selection">
                           <label>
@@ -3520,7 +3573,14 @@ Implementation requirements:
                               <option value="">Select a location</option>
                               {googleLocations.map((l) => (
                                 <option key={l.name} value={l.name}>
-                                  {l.title}
+                                  {[
+                                    l.title,
+                                    ...(l.storefrontAddress?.addressLines ?? []),
+                                    l.storefrontAddress?.locality,
+                                    l.storeCode || l.name.replace('locations/', ''),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
                                 </option>
                               ))}
                             </select>
@@ -3542,21 +3602,55 @@ Implementation requirements:
                           >
                             Manage hours for this location
                           </Button>
-                          <details>
-                            <summary>Compare Google’s hours</summary>
-                            <pre className="code-block">
-                              {JSON.stringify(
-                                googleLocations.find((l) => l.name === remote),
-                                null,
-                                2,
+                          {selectedGoogleLocation && (
+                            <details>
+                              <summary>View current Google hours</summary>
+                              <h4>Regular hours</h4>
+                              {selectedGoogleLocation.regularHours?.periods?.length ? (
+                                <ul>
+                                  {selectedGoogleLocation.regularHours.periods.map(
+                                    (period, index) => (
+                                      <li key={index}>
+                                        {period.openDay.toLowerCase()}{' '}
+                                        {googleClock(period.openTime)}–
+                                        {period.closeDay !== period.openDay &&
+                                          `${period.closeDay.toLowerCase()} `}
+                                        {googleClock(period.closeTime)}
+                                      </li>
+                                    ),
+                                  )}
+                                </ul>
+                              ) : (
+                                <p>Google returned no regular hours for this listing.</p>
                               )}
-                            </pre>
-                            <p>
-                              Compare these hours with your OpenSync schedule in Business hours.
-                              Google hours are shown for reference and are never added to your
-                              draft.
-                            </p>
-                          </details>
+                              <h4>Special hours</h4>
+                              {selectedGoogleLocation.specialHours?.specialHourPeriods?.length ? (
+                                <ul>
+                                  {selectedGoogleLocation.specialHours.specialHourPeriods.map(
+                                    (period, index) => (
+                                      <li key={index}>
+                                        {googleDate(period.startDate)} ·{' '}
+                                        {period.closed ? (
+                                          'Closed'
+                                        ) : (
+                                          <>
+                                            {googleClock(period.openTime)}–
+                                            {period.endDate &&
+                                              googleDate(period.endDate) !==
+                                                googleDate(period.startDate) &&
+                                              `${googleDate(period.endDate)} `}
+                                            {googleClock(period.closeTime)}
+                                          </>
+                                        )}
+                                      </li>
+                                    ),
+                                  )}
+                                </ul>
+                              ) : (
+                                <p>Google returned no special hours for this listing.</p>
+                              )}
+                            </details>
+                          )}
                         </div>
                       )}
                     </section>
@@ -3879,7 +3973,7 @@ Implementation requirements:
                         copy: 'A little more peace of mind.',
                         features: [
                           'Everything in Free',
-                          'Google sync paused for now',
+                          'Google Business Profile hours publishing',
                           'Scheduled announcements & expiry',
                           'Custom widget branding',
                         ],
@@ -4328,13 +4422,8 @@ Implementation requirements:
               demo={demo}
               readonly={readonly}
               paid={plan !== 'free'}
-              google={
-                !demo &&
-                ['hours', 'special', 'all'].includes(publishScope) &&
-                detail?.connection?.status === 'connected' &&
-                !!detail.connection.remoteId &&
-                plan !== 'free'
-              }
+              google={googleHours && ['hours', 'special', 'all'].includes(publishScope)}
+              googleLocationId={currentConnection?.remoteId?.replace('locations/', '')}
               onSaveDraft={() =>
                 act(async () => {
                   await save();

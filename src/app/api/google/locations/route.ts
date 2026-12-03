@@ -1,38 +1,47 @@
 import { z } from 'zod';
-import { googleAccess, googleFetch } from '@/lib/google';
-import { apiError, checkOrigin, locationAccess, planFor } from '@/lib/server';
-import { db } from '@/db';
+import {
+  businessInformationUrl,
+  changeGoogleConnection,
+  googleAccess,
+  googleFetch,
+  googleLocationName,
+} from '@/lib/google';
+import { apiError, checkOrigin, locationAccess, planFor, rateLimit } from '@/lib/server';
 import { connections } from '@/db/schema';
-import { eq } from 'drizzle-orm';
-type Remote = { name: string; title: string; regularHours?: unknown; specialHours?: unknown };
+import { and, eq } from 'drizzle-orm';
+type Remote = {
+  name: string;
+  title: string;
+  storeCode?: string;
+  storefrontAddress?: { addressLines?: string[]; locality?: string };
+  regularHours?: unknown;
+  specialHours?: unknown;
+};
 const privateResponse = { headers: { 'Cache-Control': 'private, no-store' } };
+const readMask = 'name,title,storeCode,storefrontAddress,regularHours,specialHours';
 async function discovery(token: string) {
-  const locations: Remote[] = [];
+  const locations = new Map<string, Remote>();
   let page = '';
   do {
-    const accounts = await googleFetch(
-      `https://mybusinessaccountmanagement.googleapis.com/v1/accounts?pageSize=20${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`,
+    const query = new URLSearchParams({ readMask, pageSize: '100' });
+    if (page) query.set('pageToken', page);
+    const result: { locations?: Remote[]; nextPageToken?: string } = await googleFetch(
+      `${businessInformationUrl}/accounts/-/locations?${query}`,
       token,
     );
-    for (const account of accounts.accounts || []) {
-      let next = '';
-      do {
-        const result = await googleFetch(
-          `https://mybusinessbusinessinformation.googleapis.com/v1/${account.name}/locations?readMask=name,title,regularHours,specialHours&pageSize=100${next ? `&pageToken=${encodeURIComponent(next)}` : ''}`,
-          token,
-        );
-        locations.push(...(result.locations || []));
-        next = result.nextPageToken || '';
-      } while (next);
+    for (const location of result.locations ?? []) {
+      if (googleLocationName.test(location.name)) locations.set(location.name, location);
     }
-    page = accounts.nextPageToken || '';
+    page = result.nextPageToken || '';
   } while (page);
-  return locations;
+  return [...locations.values()];
 }
 export async function GET(req: Request) {
   try {
     const id = z.uuid().parse(new URL(req.url).searchParams.get('id'));
-    await locationAccess(id, true);
+    const { location, user } = await locationAccess(id, true);
+    if ((await planFor(location.organizationId)) === 'free') throw new Error('Google requires Pro');
+    await rateLimit(`google-locations:${user.id}`, 12);
     const { token } = await googleAccess(id);
     return Response.json({ locations: await discovery(token) }, privateResponse);
   } catch (e) {
@@ -44,17 +53,43 @@ export async function POST(req: Request) {
     checkOrigin(req);
     const body = await req.json();
     const id = z.uuid().parse(body.id);
-    const { location } = await locationAccess(id, true);
+    const remoteId = z
+      .string()
+      .regex(googleLocationName, 'Invalid Google location')
+      .parse(body.remoteId);
+    const { location, user } = await locationAccess(id, true);
     if ((await planFor(location.organizationId)) === 'free') throw new Error('Google requires Pro');
-    const { token } = await googleAccess(id);
-    const remotes = await discovery(token);
-    const selected = remotes.find((x) => x.name === body.remoteId);
-    if (!selected) throw new Error('Google location not found');
-    await db()
-      .update(connections)
-      .set({ remoteId: selected.name, status: 'connected', updatedAt: new Date() })
-      .where(eq(connections.locationId, id));
-    return Response.json({ selected }, privateResponse);
+    await rateLimit(`google-locations:${user.id}`, 12);
+    const { connection, token } = await googleAccess(id);
+    const selected: Remote = await googleFetch(
+      `${businessInformationUrl}/${remoteId}?readMask=name`,
+      token,
+    );
+    if (selected.name !== remoteId) throw new Error('Google location not found');
+    await changeGoogleConnection(id, async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(connections)
+        .where(
+          and(
+            eq(connections.locationId, id),
+            eq(connections.encryptedTokens, connection.encryptedTokens),
+          ),
+        );
+      if (
+        !current ||
+        current.remoteId !== connection.remoteId ||
+        current.status !== connection.status
+      )
+        throw new Error('Google connection changed. Load locations and try again.');
+      if (current.remoteId === remoteId && current.status === 'connected') return false;
+      await tx
+        .update(connections)
+        .set({ remoteId, status: 'connected', updatedAt: new Date() })
+        .where(eq(connections.locationId, id));
+      return true;
+    });
+    return Response.json({ selected: remoteId }, privateResponse);
   } catch (e) {
     return apiError(e);
   }

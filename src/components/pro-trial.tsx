@@ -178,8 +178,7 @@ export function ProTrialCard({
             ))}
           </ul>
           <p className="trial-integration-note">
-            Google Business Profile connection is included. Automatic Google delivery is currently
-            paused.
+            Pro includes Google Business Profile hours publishing for eligible connected listings.
           </p>
           <div className="trial-expiry-note">
             {!demo && celebration.endsAt && (

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { after } from 'next/server';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import * as t from '@/db/schema';
@@ -14,10 +15,19 @@ import {
   rateLimit,
 } from '@/lib/server';
 import { defaultSchedule, scheduleSchema, validateEntitlements } from '@/lib/domain';
-import { googleDisconnect } from '@/lib/google';
+import {
+  assertGoogle,
+  googleDisconnect,
+  googleHoursUpdate,
+  googleLocationName,
+} from '@/lib/google';
 import { publishScopes, scopedSchedule } from '@/lib/publish-scope';
 import { notificationPreferencesSchema, preferencesToMask } from '@/lib/notification-preferences';
 import { queueNotification } from '@/lib/notification-system';
+import { processGoogleJob } from '@/lib/google-publishing';
+
+export const maxDuration = 60;
+
 export async function GET(req: Request) {
   try {
     const id = z.uuid().parse(new URL(req.url).searchParams.get('id'));
@@ -270,6 +280,27 @@ export async function POST(req: Request) {
       const previousSnapshot = previous ? scheduleSchema.parse(previous.snapshot) : null;
       const snapshot = scheduleSchema.parse(scopedSchedule(currentDraft, previousSnapshot, scope));
       validateEntitlements(snapshot, previousSnapshot ?? currentDraft, plan);
+      const queueGoogle = body.google === true;
+      if (queueGoogle) {
+        assertGoogle();
+        if (!['hours', 'special', 'all'].includes(scope) || plan === 'free')
+          throw new Error('Google publishing requires eligible hours and a Pro or Business plan.');
+        const [connection] = await tx
+          .select()
+          .from(t.connections)
+          .where(eq(t.connections.locationId, id));
+        if (
+          !connection?.remoteId ||
+          !googleLocationName.test(connection.remoteId) ||
+          connection.status !== 'connected'
+        )
+          throw new Error(
+            'Connect a Google Business Profile location before publishing to Google.',
+          );
+        if (connection.remoteId !== body.googleRemoteId)
+          throw new Error('Google location changed. Refresh and review before publishing.');
+        googleHoursUpdate(snapshot);
+      }
       const version = fresh.publishedVersion + 1;
       const [revision] = await tx
         .insert(t.revisions)
@@ -291,31 +322,37 @@ export async function POST(req: Request) {
         destination: 'website',
         status: 'published',
       });
-      const [connection] = await tx
-        .select()
-        .from(t.connections)
-        .where(eq(t.connections.locationId, id));
-      const queueGoogle =
-        body.google === true &&
-        ['hours', 'special', 'all'].includes(scope) &&
-        connection?.remoteId &&
-        connection.status === 'connected' &&
-        plan !== 'free';
-      if (queueGoogle)
-        await tx.insert(t.jobs).values({
-          locationId: id,
-          revisionId: revision.id,
-          destination: 'google',
-          status: 'queued',
-        });
+      const [googleJob] = queueGoogle
+        ? await tx
+            .insert(t.jobs)
+            .values({
+              locationId: id,
+              revisionId: revision.id,
+              destination: 'google',
+              status: 'queued',
+            })
+            .returning({ id: t.jobs.id })
+        : [];
       await tx.insert(t.activity).values({
         locationId: id,
         actorId: user.id,
         message: `Published ${scope} revision ${version} to website widgets${queueGoogle ? '; Google queued.' : ''}`,
       });
-      return { revision };
+      return { revision, googleJobId: googleJob?.id };
     });
-    return Response.json(result);
+    const { googleJobId, ...response } = result;
+    if (googleJobId) {
+      after(async () => {
+        try {
+          await processGoogleJob(googleJobId);
+        } catch {
+          console.error(
+            JSON.stringify({ event: 'google_delivery_interrupted', jobId: googleJobId }),
+          );
+        }
+      });
+    }
+    return Response.json(response);
   } catch (e) {
     if (e instanceof z.ZodError)
       return Response.json({ error: e.issues.map((i) => i.message).join('. ') }, { status: 400 });

@@ -1,11 +1,43 @@
 import 'server-only';
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
 import { db } from '@/db';
-import { connections } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { connections, jobs, locations } from '@/db/schema';
+import { and, eq, inArray } from 'drizzle-orm';
 import { appUrl, googleConfigured } from './server';
 import { days, type Schedule } from './domain';
 type Tokens = { access_token: string; refresh_token?: string; expires_at: number };
+export const googleLocationName = /^locations\/[0-9]+$/;
+export const businessInformationUrl = 'https://mybusinessbusinessinformation.googleapis.com/v1';
+export const businessManageScope = 'https://www.googleapis.com/auth/business.manage';
+
+export async function changeGoogleConnection<T>(
+  locationId: string,
+  change: (tx: Parameters<Parameters<ReturnType<typeof db>['transaction']>[0]>[0]) => Promise<T>,
+) {
+  return db().transaction(async (tx) => {
+    await tx
+      .select({ id: locations.id })
+      .from(locations)
+      .where(eq(locations.id, locationId))
+      .for('update');
+    const result = await change(tx);
+    if (result === false) return result;
+    await tx
+      .update(jobs)
+      .set({
+        status: 'superseded',
+        error: 'Google connection changed. Publish again to send hours.',
+      })
+      .where(
+        and(
+          eq(jobs.locationId, locationId),
+          eq(jobs.destination, 'google'),
+          inArray(jobs.status, ['queued', 'retry']),
+        ),
+      );
+    return result;
+  });
+}
 export function encrypt(value: unknown) {
   const iv = randomBytes(12),
     key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY || '', 'hex');
@@ -32,7 +64,7 @@ export function validState(actual: string | null, expected: string | undefined) 
     b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
-export const redirectUri = () => `${appUrl()}/api/google/callback`;
+export const redirectUri = () => new URL('/api/google/callback', appUrl()).toString();
 export async function tokenExchange(values: Record<string, string>) {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -45,10 +77,22 @@ export async function tokenExchange(values: Record<string, string>) {
     signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new GoogleError(res.status === 400 ? 401 : res.status);
-  return (await res.json()) as { access_token: string; refresh_token?: string; expires_in: number };
+  return (await res.json()) as {
+    access_token: string;
+    refresh_token?: string;
+    expires_in: number;
+    scope?: string;
+  };
 }
-export async function googleAccess(locationId: string) {
-  const [c] = await db().select().from(connections).where(eq(connections.locationId, locationId));
+export async function googleAccess(
+  locationId: string,
+  executor: Pick<ReturnType<typeof db>, 'select' | 'update'> = db(),
+) {
+  assertGoogle();
+  const [c] = await executor
+    .select()
+    .from(connections)
+    .where(eq(connections.locationId, locationId));
   if (!c) throw new Error('Google connection not found');
   let token = decrypt(c.encryptedTokens);
   if (token.expires_at < Date.now() + 60000) {
@@ -58,19 +102,38 @@ export async function googleAccess(locationId: string) {
       refresh_token: token.refresh_token,
     });
     token = { ...token, ...renewed, expires_at: Date.now() + renewed.expires_in * 1000 };
-    await db()
+    const updated = await executor
       .update(connections)
-      .set({ encryptedTokens: encrypt(token), updatedAt: new Date() })
-      .where(eq(connections.locationId, locationId));
+      .set({ encryptedTokens: encrypt(token) })
+      .where(
+        and(
+          eq(connections.locationId, locationId),
+          eq(connections.encryptedTokens, c.encryptedTokens),
+        ),
+      )
+      .returning();
+    if (!updated.length) throw new Error('Google connection changed. Refresh and try again.');
+    return { connection: updated[0], token: token.access_token };
   }
   return { connection: c, token: token.access_token };
 }
 export class GoogleError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    message?: string,
+  ) {
     super(
-      status === 401 || status === 403
-        ? 'Google access denied. Reconnect or check API approval.'
-        : `Google request failed (${status})`,
+      message ??
+        (
+          {
+            400: 'Google rejected the hours. Review the schedule and the listing before publishing again.',
+            401: 'Google authorization expired or was revoked. Reconnect the Google account.',
+            403: 'Google denied access. Check that this account manages the listing and that the Business Profile API is enabled.',
+            404: 'Google location not found. Choose the listing again under Connections.',
+            429: 'Google rate limit reached. The request can be retried.',
+          } as Record<number, string>
+        )[status] ??
+        `Google request failed (${status})`,
     );
   }
 }
@@ -123,9 +186,27 @@ export function googleHours(s: Schedule) {
   }
   return { regularHours: { periods }, specialHours: { specialHourPeriods } };
 }
+export function googleHoursUpdate(schedule: Schedule) {
+  if (!schedule.weekly.some((day) => day.length)) {
+    throw new GoogleError(
+      400,
+      'Google requires regular opening hours for this update. Add weekly hours or publish to your website only.',
+    );
+  }
+  for (const exception of schedule.exceptions) {
+    if (exception.intervals.some(({ open, close }) => close < open && close >= '12:00')) {
+      throw new GoogleError(
+        400,
+        `Google special hours for ${exception.start} must end before noon if they continue into the next day.`,
+      );
+    }
+  }
+  return googleHours(schedule);
+}
 export async function googleDisconnect(id: string) {
-  const [c] = await db().select().from(connections).where(eq(connections.locationId, id));
-  if (c) {
+  return changeGoogleConnection(id, async (tx) => {
+    const [c] = await tx.select().from(connections).where(eq(connections.locationId, id));
+    if (!c) return;
     const token = decrypt(c.encryptedTokens);
     const res = await fetch('https://oauth2.googleapis.com/revoke', {
       method: 'POST',
@@ -135,11 +216,13 @@ export async function googleDisconnect(id: string) {
     });
     if (!res.ok && res.status !== 400)
       throw new Error('Google token revocation failed. Try again before disconnecting.');
-    await db().delete(connections).where(eq(connections.locationId, id));
+    await tx.delete(connections).where(eq(connections.locationId, id));
     return c;
-  }
+  });
 }
 export function assertGoogle() {
   if (!googleConfigured())
-    throw new Error('Google integration setup required: credentials, token key, and API approval');
+    throw new Error(
+      'Google integration setup required: credentials, token key, cron secret, and API approval',
+    );
 }

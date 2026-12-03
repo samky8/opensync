@@ -362,8 +362,8 @@ export default async function Home() {
               'Yes. Use a small script or iframe on WordPress, Wix, Squarespace, Shopify, or custom HTML. Some website plans restrict custom code; the installation guide explains your options.',
             ],
             [
-              'Does it automatically update Google Maps?',
-              'Not currently. Automatic Google Business Profile delivery is paused. Website widgets and the social post creator are active and work independently.',
+              'How do I update my hours on Google Maps?',
+              'Connect an eligible Google Business Profile on Pro or Business. Select Google when you review and publish your hours, then track delivery in History.',
             ],
             [
               'Do I need Google to use OpenSync?',

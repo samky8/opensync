@@ -2,16 +2,33 @@ import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 const shared = vi.hoisted(() => ({
   database: null as unknown,
   user: '11111111-1111-4111-8111-111111111111',
   googleCalls: [] as { path: string; body: string }[],
   googleFailure: 0,
+  googleCookie: '',
+  useGoogleTransport: false,
+  afterPublish: [] as Array<() => Promise<void>>,
   billingPortal: vi.fn(),
   subscriptionList: vi.fn(),
 }));
 vi.mock('../src/db', () => ({ db: () => shared.database }));
+vi.mock('next/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: (task: () => Promise<void>) => {
+    shared.afterPublish.push(task);
+  },
+}));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: () => ({ value: shared.googleCookie }),
+    set: (_name: string, value: string) => {
+      shared.googleCookie = value;
+    },
+  }),
+}));
 vi.mock('../src/lib/supabase', () => ({
   requireUser: async () => ({ id: shared.user, email: 'test@example.com' }),
 }));
@@ -31,11 +48,15 @@ vi.mock('../src/lib/google', async (importOriginal) => {
   return {
     ...actual,
     assertGoogle: () => {},
-    googleAccess: async () => ({
-      connection: { remoteId: 'locations/123', status: 'connected' },
-      token: 'test-token',
-    }),
+    googleAccess: async (...args: Parameters<typeof actual.googleAccess>) =>
+      shared.useGoogleTransport
+        ? actual.googleAccess(...args)
+        : {
+            connection: { remoteId: 'locations/123', status: 'connected' },
+            token: 'test-token',
+          },
     googleFetch: async (path: string, _token: string, init?: RequestInit) => {
+      if (shared.useGoogleTransport) return actual.googleFetch(path, _token, init);
       shared.googleCalls.push({ path, body: String(init?.body) });
       if (shared.googleFailure) throw new actual.GoogleError(shared.googleFailure);
       return {};
@@ -45,6 +66,13 @@ vi.mock('../src/lib/google', async (importOriginal) => {
 import { POST, GET as manageGet } from '../src/app/api/manage/route';
 import { GET as publicGet } from '../src/app/api/public/[id]/route';
 import { GET as cron } from '../src/app/api/cron/route';
+import { POST as googleConnect } from '../src/app/api/google/connect/route';
+import { GET as googleCallback } from '../src/app/api/google/callback/route';
+import {
+  GET as googleLocations,
+  POST as selectGoogleLocation,
+} from '../src/app/api/google/locations/route';
+import { businessManageScope, decrypt } from '../src/lib/google';
 import { POST as healthCheck } from '../src/app/api/health/route';
 import { defaultSchedule, resetWidgetToDefaults } from '../src/lib/domain';
 import { POST as claimTrial } from '../src/app/api/trial/route';
@@ -532,7 +560,17 @@ describe('real SQL application flows', () => {
     );
     expect((await post({ op: 'publish', id, version, key: randomUUID() })).status).toBe(200);
     expect((await pg.query("select id from jobs where destination='google'")).rows).toEqual([]);
-    await post({ op: 'publish', id, version, key: randomUUID(), google: true });
+    const googlePublish = { op: 'publish', id, google: true, googleRemoteId: 'locations/123' };
+    const mismatched = await post({
+      ...googlePublish,
+      googleRemoteId: 'locations/456',
+      version,
+      key: randomUUID(),
+    });
+    expect(mismatched.status).toBe(400);
+    expect(mismatched.body.error).toMatch(/Google location changed/);
+    expect((await pg.query("select id from jobs where destination='google'")).rows).toEqual([]);
+    expect((await post({ ...googlePublish, version, key: randomUUID() })).status).toBe(200);
     const saved = await post({
       op: 'save',
       id,
@@ -540,16 +578,11 @@ describe('real SQL application flows', () => {
       draft: defaultSchedule('Newest revision'),
     });
     version = saved.body.location.draftVersion;
-    await post({ op: 'publish', id, version, key: randomUUID(), google: true });
-    const invoke = () =>
-      cron(
-        new Request('http://localhost:3000/api/cron', {
-          headers: { authorization: 'Bearer test-cron-secret' },
-        }),
-      );
-    expect((await invoke()).status).toBe(200);
+    expect((await post({ ...googlePublish, version, key: randomUUID() })).status).toBe(200);
+    expect(shared.afterPublish).toHaveLength(2);
+    await shared.afterPublish.shift()!();
     expect(shared.googleCalls).toHaveLength(0);
-    await invoke();
+    await shared.afterPublish.shift()!();
     expect(shared.googleCalls).toHaveLength(1);
     expect(shared.googleCalls[0].path).toContain('updateMask=regularHours,specialHours');
     expect(Object.keys(JSON.parse(shared.googleCalls[0].body))).toEqual([
@@ -563,14 +596,26 @@ describe('real SQL application flows', () => {
   });
   it('durably backs off transient provider failures, then recovers', async () => {
     shared.googleFailure = 429;
-    await post({ op: 'publish', id, version, key: randomUUID(), google: true });
+    expect(
+      (
+        await post({
+          op: 'publish',
+          id,
+          version,
+          key: randomUUID(),
+          google: true,
+          googleRemoteId: 'locations/123',
+        })
+      ).status,
+    ).toBe(200);
     const invoke = () =>
       cron(
         new Request('http://localhost:3000/api/cron', {
           headers: { authorization: 'Bearer test-cron-secret' },
         }),
       );
-    await invoke();
+    expect(shared.afterPublish).toHaveLength(1);
+    await shared.afterPublish.shift()!();
     const retry = (
       await pg.query<{ status: string; attempts: number; id: string; next_attempt: Date }>(
         "select * from jobs where status='retry'",
@@ -716,6 +761,112 @@ describe('real SQL application flows', () => {
         { image: null, status: 'published' },
       ]);
     } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('connects through Google consent, discards pending work on reconnect, and selects a managed listing', async () => {
+    await pg.query(
+      "insert into account_billing(account_id, plan, status) values ($1, 'pro', 'active') on conflict (account_id) do update set plan='pro', status='active'",
+      [shared.user],
+    );
+    const [pending] = (
+      await pg.query<{ id: string }>(
+        "update jobs set status='retry' where id = (select id from jobs where location_id=$1 and destination='google' order by created_at desc limit 1) returning id",
+        [id],
+      )
+    ).rows;
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'test-client');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'test-secret');
+    vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'a'.repeat(64));
+    vi.stubEnv('GOOGLE_BUSINESS_PROFILE_APPROVED', 'true');
+    vi.stubEnv('CRON_SECRET', 'google-test');
+    shared.useGoogleTransport = true;
+    const googleTransport = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Response.json({
+          access_token: 'access',
+          refresh_token: 'refresh',
+          expires_in: 3600,
+          scope: businessManageScope,
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({
+          locations: [{ name: 'locations/123', title: 'First location' }],
+          nextPageToken: 'page+2',
+        }),
+      )
+      .mockImplementationOnce(() =>
+        Response.json({
+          locations: [{ name: 'locations/456', title: 'Second location' }],
+        }),
+      )
+      .mockImplementationOnce(() => Response.json({ name: 'locations/456' }));
+    vi.stubGlobal('fetch', googleTransport);
+    try {
+      const connect = await googleConnect(
+        new Request('http://localhost:3000/api/google/connect', {
+          method: 'POST',
+          headers: { origin: 'http://localhost:3000' },
+          body: JSON.stringify({ id }),
+        }),
+      );
+      expect(connect.status).toBe(200);
+      const authorization = new URL((await connect.json()).url);
+      const { verifier } = JSON.parse(shared.googleCookie);
+      expect(authorization.searchParams.get('code_challenge')).toBe(
+        createHash('sha256').update(verifier).digest('base64url'),
+      );
+      const callback = new URL('/api/google/callback', 'http://localhost:3000');
+      callback.searchParams.set('state', authorization.searchParams.get('state')!);
+      callback.searchParams.set('code', 'authorization-code');
+      const response = await googleCallback(new Request(callback));
+      const destination = new URL(response.headers.get('location')!);
+      expect(destination.searchParams.get('location')).toBe(id);
+      expect(destination.searchParams.has('error')).toBe(false);
+      expect(response.headers.get('set-cookie')).toContain('Path=/api/google');
+      expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
+      expect((googleTransport.mock.calls[0][1].body as URLSearchParams).get('code_verifier')).toBe(
+        verifier,
+      );
+      const [connection] = (
+        await pg.query<{ status: string; remote_id: string | null; encrypted_tokens: string }>(
+          'select status, remote_id, encrypted_tokens from connections where location_id=$1',
+          [id],
+        )
+      ).rows;
+      expect(connection).toMatchObject({ status: 'select_location', remote_id: null });
+      expect(decrypt(connection.encrypted_tokens).refresh_token).toBe('refresh');
+      expect((await pg.query('select status from jobs where id=$1', [pending.id])).rows).toEqual([
+        { status: 'superseded' },
+      ]);
+      const discovery = await googleLocations(
+        new Request(`http://localhost:3000/api/google/locations?id=${id}`),
+      );
+      expect(discovery.headers.get('cache-control')).toBe('private, no-store');
+      expect(
+        (await discovery.json()).locations.map((location: { name: string }) => location.name),
+      ).toEqual(['locations/123', 'locations/456']);
+      expect(new URL(googleTransport.mock.calls[1][0]).pathname).toBe('/v1/accounts/-/locations');
+      expect(new URL(googleTransport.mock.calls[2][0]).searchParams.get('pageToken')).toBe(
+        'page+2',
+      );
+      const selected = await selectGoogleLocation(
+        new Request('http://localhost:3000/api/google/locations', {
+          method: 'POST',
+          headers: { origin: 'http://localhost:3000' },
+          body: JSON.stringify({ id, remoteId: 'locations/456' }),
+        }),
+      );
+      expect(selected.status).toBe(200);
+      expect(
+        (await pg.query('select status, remote_id from connections where location_id=$1', [id]))
+          .rows,
+      ).toEqual([{ status: 'connected', remote_id: 'locations/456' }]);
+    } finally {
+      shared.useGoogleTransport = false;
+      vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
   });

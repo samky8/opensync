@@ -13,7 +13,8 @@ export const googleConfigured = () =>
   !!(
     process.env.GOOGLE_CLIENT_ID &&
     process.env.GOOGLE_CLIENT_SECRET &&
-    process.env.TOKEN_ENCRYPTION_KEY &&
+    /^[\da-f]{64}$/i.test(process.env.TOKEN_ENCRYPTION_KEY ?? '') &&
+    process.env.CRON_SECRET &&
     process.env.GOOGLE_BUSINESS_PROFILE_APPROVED === 'true'
   );
 export const billingConfigured = () =>

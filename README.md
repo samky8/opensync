@@ -79,13 +79,13 @@ Account deletion first requires cancellation of an active subscription and attem
 
 Website features do not depend on Google.
 
-1. Obtain Google Business Profile API access/approval for your Cloud project. A client ID alone does not imply approval or usable quota.
-2. Enable the **My Business Account Management API** and **My Business Business Information API**. Configure the OAuth consent screen, authorized domains, privacy policy, terms, and appropriate verification/testing users.
+1. Use the approved Google Cloud project `587853963906`. Verify usable quota with the same project's OAuth client.
+2. Enable the **My Business Business Information API** in [Google Cloud Console](https://console.cloud.google.com/apis/library/mybusinessbusinessinformation.googleapis.com?project=587853963906). Configure the OAuth consent screen, authorized domains, privacy policy, terms, and appropriate verification/testing users for the `business.manage` scope.
 3. Create a Web OAuth client with redirect URI `https://opensync.ca/api/google/callback` (and `http://localhost:3000/api/google/callback` for development).
 4. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_BUSINESS_PROFILE_APPROVED=true`, and a 32-byte encryption key encoded as 64 hex characters in `TOKEN_ENCRYPTION_KEY`. Generate a unique random key locally; store it in a secret manager. Do not rotate it without a token migration or reconnect plan.
 5. Enable Pro or Business through a verified Stripe subscription. For **development only**, `DEV_PAID_FEATURES=true` unlocks paid actions. This override is explicitly ignored in production.
 6. Connect in Integrations and choose a location. Compare live Google hours with your OpenSync schedule for reference. Select Google explicitly when reviewing a web publication to include it.
-7. Configure the job runner described below. Publish and inspect History.
+7. Deploy with `CRON_SECRET` and the recovery schedule below. With an authorized test location, publish regular and special hours, confirm that History reports **accepted**, and check Search or Maps independently for public visibility.
 
 Only `regularHours,specialHours` are patched. OpenSync never changes `openInfo`, permanently/temporarily closed status, address, category, or unrelated profile fields. Announcements are website-only. Google processing is reported as **accepted**. This does not establish public Search or Maps visibility.
 
@@ -121,8 +121,8 @@ Website activation/expiry is calculated from the published revision and current 
 Google special dates are submitted when a revision is published; Google applies its own scheduled special hours. External jobs remain in PostgreSQL until processed:
 
 - `/api/cron` requires `Authorization: Bearer CRON_SECRET`.
-- Automatic Google publishing is paused. The publication worker and queued jobs are retained. The separate `/api/cron?notifications=1` schedule checks and sends notifications.
-- A run processes one job, bounded to fit the 60-second function budget. Increase worker capacity deliberately if backlog grows; monitor queue age.
+- Publishing starts delivery after the website response is sent. The daily `/api/cron` run picks up interrupted or deferred jobs, including transient failures. The separate `/api/cron?notifications=1` schedule checks and sends notifications daily.
+- The recovery run processes up to ten due jobs within its time budget. For faster recovery, use a more frequent schedule on a supported hosting plan or an authenticated HTTPS scheduler with the same bearer secret.
 - Workers use `FOR UPDATE SKIP LOCKED` and a location lock. They skip superseded revisions, serialize publication against delivery, and retry transient errors at 30, 60, 120… seconds up to six attempts.
 - A process crash rolls back the database transaction so work remains recoverable. Repeating the same hours PATCH is idempotent. Provider-side timing after an ambiguous network failure cannot prove public ordering; inspect/reconcile the latest state if Google reports unexpected data.
 - A failed job creates an in-app notification. Reconnect if necessary, then publish the current draft again to queue the latest version. History offers refresh and destination outcomes.

@@ -1,45 +1,82 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { assertGoogle, validState, tokenExchange, redirectUri, encrypt } from '@/lib/google';
-import { locationAccess, appUrl } from '@/lib/server';
-import { db } from '@/db';
+import {
+  assertGoogle,
+  businessManageScope,
+  changeGoogleConnection,
+  validState,
+  tokenExchange,
+  redirectUri,
+  encrypt,
+} from '@/lib/google';
+import { locationAccess, appUrl, planFor } from '@/lib/server';
 import { connections } from '@/db/schema';
+import { z } from 'zod';
+
+const oauthState = z.object({
+  state: z.string(),
+  id: z.uuid(),
+  userId: z.string(),
+  verifier: z.string(),
+});
+
 export async function GET(req: Request) {
   const jar = await cookies();
+  const destination = new URL('/dashboard?tab=integrations#google-connection', appUrl());
+  let error = 'Google authorization failed. Please try connecting again.';
   try {
     assertGoogle();
     const saved = jar.get('google_oauth')?.value;
-    jar.delete('google_oauth');
-    const state = saved ? JSON.parse(saved) : null;
+    const state = oauthState.parse(saved ? JSON.parse(saved) : null);
     const url = new URL(req.url);
-    if (!validState(url.searchParams.get('state'), state?.state) || !url.searchParams.get('code'))
+    if (!validState(url.searchParams.get('state'), state.state))
       throw new Error('Invalid OAuth state');
-    await locationAccess(state.id, true);
+    const { user, location } = await locationAccess(state.id, true);
+    if (user.id !== state.userId) throw new Error('Invalid OAuth session');
+    destination.searchParams.set('location', state.id);
+    const code = url.searchParams.get('code');
+    if (!code) {
+      if (url.searchParams.get('error') === 'access_denied')
+        error = 'Google authorization was cancelled.';
+      throw new Error('Missing OAuth code');
+    }
+    if ((await planFor(location.organizationId)) === 'free') {
+      error = 'Google synchronization requires Pro.';
+      throw new Error('Google plan changed');
+    }
     const token = await tokenExchange({
       grant_type: 'authorization_code',
-      code: url.searchParams.get('code')!,
+      code,
+      code_verifier: state.verifier,
       redirect_uri: redirectUri(),
     });
-    if (!token.refresh_token) throw new Error('Refresh authorization required');
-    await db()
-      .insert(connections)
-      .values({
-        locationId: state.id,
-        encryptedTokens: encrypt({ ...token, expires_at: Date.now() + token.expires_in * 1000 }),
-      })
-      .onConflictDoUpdate({
-        target: connections.locationId,
-        set: {
-          encryptedTokens: encrypt({ ...token, expires_at: Date.now() + token.expires_in * 1000 }),
-          status: 'select_location',
-          remoteId: null,
-          updatedAt: new Date(),
-        },
-      });
-    return NextResponse.redirect(`${appUrl()}/dashboard?tab=integrations`);
+    if (!token.refresh_token || !token.scope?.split(/\s+/).includes(businessManageScope)) {
+      error = 'Allow OpenSync to manage your Business Profile when reconnecting.';
+      throw new Error('Missing Google authorization');
+    }
+    const encryptedTokens = encrypt({
+      access_token: token.access_token,
+      refresh_token: token.refresh_token,
+      expires_at: Date.now() + token.expires_in * 1000,
+    });
+    await changeGoogleConnection(state.id, async (tx) => {
+      await tx
+        .insert(connections)
+        .values({ locationId: state.id, encryptedTokens })
+        .onConflictDoUpdate({
+          target: connections.locationId,
+          set: {
+            encryptedTokens,
+            status: 'select_location',
+            remoteId: null,
+            updatedAt: new Date(),
+          },
+        });
+    });
   } catch {
-    return NextResponse.redirect(
-      `${appUrl()}/dashboard?tab=integrations&error=Google%20authorization%20failed.%20Please%20try%20connecting%20again.`,
-    );
+    destination.searchParams.set('error', error);
   }
+  const response = NextResponse.redirect(destination);
+  response.cookies.set('google_oauth', '', { path: '/api/google', maxAge: 0 });
+  return response;
 }

@@ -66,10 +66,10 @@ export default async function Page({ params }: { params: Promise<{ info: string 
             domain to frame-src and script-src if your site uses a restrictive content security
             policy.
           </p>
-          <h2>Google sync is paused</h2>
+          <h2>Send hours to Google</h2>
           <p>
-            Automatic Google delivery is currently paused. Website widgets continue to work. Queued
-            Google updates need an active scheduler before they can be delivered.
+            Connect a Business Profile location in Connections. When publishing hours, select Google
+            Business Profile to send the regular and special hours in your website publication.
           </p>
           <h2>Create a social post or story</h2>
           <p>
@@ -139,7 +139,7 @@ export default async function Page({ params }: { params: Promise<{ info: string 
           <p>
             OpenSync stores encrypted Business Profile access and refresh tokens and the linked
             location identifier to maintain the connection. Google hours are retrieved for live
-            comparison without a persistent response cache or a draft import. Google's{' '}
+            comparison without a persistent response cache or a draft import. Google’s{' '}
             <a href="https://developers.google.com/my-business/content/policies">
               Business Profile API policies
             </a>{' '}
@@ -188,15 +188,15 @@ export default async function Page({ params }: { params: Promise<{ info: string 
           <p>
             If you accept analytics cookies, Google Analytics receives public pageview, browser,
             and device information and may store an identifier in a cookie. We use this to
-            understand how people use the public website. OpenSync's pageview events omit URL query
+            understand how people use the public website. OpenSync’s pageview events omit URL query
             strings and referrers. You can decline or withdraw consent using Cookie settings at the
             bottom of this page. Read more about how Google handles this data in{' '}
             <a href="https://policies.google.com/technologies/partner-sites">
-              Google's explanation of data from sites that use its services
+              Google’s explanation of data from sites that use its services
             </a>.
           </p>
           <p>
-            Embedded widgets do not load Google Analytics. Widget requests reach OpenSync's host,
+            Embedded widgets do not load Google Analytics. Widget requests reach OpenSync’s host,
             which receives request metadata such as IP addresses. OpenSync uses a hashed IP
             address to limit excessive widget requests.
           </p>

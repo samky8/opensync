@@ -117,9 +117,9 @@ export const publicPages: PublicPage[] = [
   },
   {
     path: '/google-business-profile-sync',
-    title: 'Google Business Profile Hours Sync – Availability',
+    title: 'Google Business Profile Hours Sync',
     description:
-      'Learn how OpenSync manages website hours today and how eligible Google Business Profile delivery will work when automatic publishing resumes.',
+      'Connect Google Business Profile, publish regular and special hours, and track delivery from OpenSync.',
     priority: 0.65,
     changeFrequency: 'monthly',
   },

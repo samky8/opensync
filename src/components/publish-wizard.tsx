@@ -231,6 +231,7 @@ export function PublishWizard({
   readonly,
   paid = false,
   google,
+  googleLocationId,
   onSaveDraft,
   onPublish,
   onClose,
@@ -246,6 +247,7 @@ export function PublishWizard({
   readonly: boolean;
   paid?: boolean;
   google: boolean;
+  googleLocationId?: string;
   onSaveDraft: () => Promise<void>;
   onPublish: (google: boolean) => Promise<void>;
   onClose: () => void;
@@ -582,7 +584,7 @@ export function PublishWizard({
                       <strong>Google Business Profile</strong>
                       <small>
                         {google
-                          ? 'Queue hours with your website update'
+                          ? 'Replace regular and special hours on your connected Google listing'
                           : 'Requires an eligible connected profile'}
                       </small>
                     </span>
@@ -928,7 +930,12 @@ export function PublishWizard({
               <p>Your {scopeLabels[scope]} update will go to:</p>
               <ul className="wizard-review-list">
                 {website && <li>Website widgets</li>}
-                {website && includeGoogle && <li>Google Business Profile · queued</li>}
+                {website && includeGoogle && (
+                  <li>
+                    Google Business Profile{googleLocationId ? ` · ${googleLocationId}` : ''} ·
+                    regular and special hours
+                  </li>
+                )}
                 {chosen.map((channel) => (
                   <li key={channel.id}>
                     {channel.platform} {channel.format}
