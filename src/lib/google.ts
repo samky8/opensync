@@ -1,5 +1,12 @@
 import 'server-only';
-import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  hkdfSync,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
 import { db } from '@/db';
 import { connections, jobs, locations } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -9,6 +16,22 @@ type Tokens = { access_token: string; refresh_token?: string; expires_at: number
 export const googleLocationName = /^locations\/[0-9]+$/;
 export const businessInformationUrl = 'https://mybusinessbusinessinformation.googleapis.com/v1';
 export const businessManageScope = 'https://www.googleapis.com/auth/business.manage';
+
+export function googleOAuthStateHash(state: string) {
+  return createHash('sha256').update('opensync:google-oauth:state:').update(state).digest('hex');
+}
+
+export function googleOAuthVerifier(state: string) {
+  return Buffer.from(
+    hkdfSync(
+      'sha256',
+      Buffer.from(process.env.TOKEN_ENCRYPTION_KEY!, 'hex'),
+      Buffer.from(state, 'hex'),
+      'opensync:google-oauth:pkce:v1',
+      32,
+    ),
+  ).toString('base64url');
+}
 
 export async function changeGoogleConnection<T>(
   locationId: string,

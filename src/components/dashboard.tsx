@@ -445,6 +445,10 @@ export function Dashboard({
         };
       }[]
     >([]),
+    [googleHoursPreview, setGoogleHoursPreview] = useState<{
+      workspaceId: string;
+      listing: (typeof googleLocations)[number];
+    }>(),
     [remote, setRemote] = useState(''),
     [demoHistory, setDemoHistory] = useState([
       {
@@ -1155,6 +1159,10 @@ Implementation requirements:
   const currentConnection = detail?.location.id === selected ? detail?.connection : undefined;
   const googleConnected = currentConnection?.status === 'connected' && !!currentConnection.remoteId;
   const selectedGoogleLocation = googleLocations.find((location) => location.name === remote);
+  const previewedGoogleHours =
+    googleHoursPreview?.workspaceId === selected && googleHoursPreview?.listing.name === remote
+      ? googleHoursPreview.listing
+      : undefined;
   const googleHours =
     !demo && detail?.googleConfigured === true && googleConnected && plan !== 'free';
   const social = overviewSocial?.locationId === selected ? overviewSocial : undefined;
@@ -3535,6 +3543,7 @@ Implementation requirements:
                                 setGoogleDiscoveryLocation(selected);
                                 setRemote(currentConnection.remoteId ?? '');
                                 setGoogleLocations(data.locations);
+                                setGoogleHoursPreview(undefined);
                               })
                             }
                           >
@@ -3603,51 +3612,81 @@ Implementation requirements:
                             Manage hours for this location
                           </Button>
                           {selectedGoogleLocation && (
-                            <details>
+                            <details
+                              key={remote}
+                              onToggle={(event) => {
+                                if (!event.currentTarget.open || previewedGoogleHours) return;
+                                void act(async () => {
+                                  const params = new URLSearchParams({
+                                    id: selected,
+                                    remoteId: remote,
+                                  });
+                                  const response = await fetch(`/api/google/locations?${params}`, {
+                                    cache: 'no-store',
+                                  });
+                                  const result = await response.json();
+                                  if (!response.ok) throw new Error(result.error);
+                                  setGoogleHoursPreview({
+                                    workspaceId: selected,
+                                    listing: result.listing,
+                                  });
+                                });
+                              }}
+                            >
                               <summary>View current Google hours</summary>
-                              <h4>Regular hours</h4>
-                              {selectedGoogleLocation.regularHours?.periods?.length ? (
-                                <ul>
-                                  {selectedGoogleLocation.regularHours.periods.map(
-                                    (period, index) => (
-                                      <li key={index}>
-                                        {period.openDay.toLowerCase()}{' '}
-                                        {googleClock(period.openTime)}–
-                                        {period.closeDay !== period.openDay &&
-                                          `${period.closeDay.toLowerCase()} `}
-                                        {googleClock(period.closeTime)}
-                                      </li>
-                                    ),
-                                  )}
-                                </ul>
-                              ) : (
-                                <p>Google returned no regular hours for this listing.</p>
-                              )}
-                              <h4>Special hours</h4>
-                              {selectedGoogleLocation.specialHours?.specialHourPeriods?.length ? (
-                                <ul>
-                                  {selectedGoogleLocation.specialHours.specialHourPeriods.map(
-                                    (period, index) => (
-                                      <li key={index}>
-                                        {googleDate(period.startDate)} ·{' '}
-                                        {period.closed ? (
-                                          'Closed'
-                                        ) : (
-                                          <>
+                              {previewedGoogleHours ? (
+                                <>
+                                  <h4>Regular hours</h4>
+                                  {previewedGoogleHours.regularHours?.periods?.length ? (
+                                    <ul>
+                                      {previewedGoogleHours.regularHours.periods.map(
+                                        (period, index) => (
+                                          <li key={index}>
+                                            {period.openDay.toLowerCase()}{' '}
                                             {googleClock(period.openTime)}–
-                                            {period.endDate &&
-                                              googleDate(period.endDate) !==
-                                                googleDate(period.startDate) &&
-                                              `${googleDate(period.endDate)} `}
+                                            {period.closeDay !== period.openDay &&
+                                              `${period.closeDay.toLowerCase()} `}
                                             {googleClock(period.closeTime)}
-                                          </>
-                                        )}
-                                      </li>
-                                    ),
+                                          </li>
+                                        ),
+                                      )}
+                                    </ul>
+                                  ) : (
+                                    <p>Google returned no regular hours for this listing.</p>
                                   )}
-                                </ul>
+                                  <h4>Special hours</h4>
+                                  {previewedGoogleHours.specialHours?.specialHourPeriods?.length ? (
+                                    <ul>
+                                      {previewedGoogleHours.specialHours.specialHourPeriods.map(
+                                        (period, index) => (
+                                          <li key={index}>
+                                            {googleDate(period.startDate)} ·{' '}
+                                            {period.closed ? (
+                                              'Closed'
+                                            ) : (
+                                              <>
+                                                {googleClock(period.openTime)}–
+                                                {period.endDate &&
+                                                  googleDate(period.endDate) !==
+                                                    googleDate(period.startDate) &&
+                                                  `${googleDate(period.endDate)} `}
+                                                {googleClock(period.closeTime)}
+                                              </>
+                                            )}
+                                          </li>
+                                        ),
+                                      )}
+                                    </ul>
+                                  ) : (
+                                    <p>Google returned no special hours for this listing.</p>
+                                  )}
+                                </>
                               ) : (
-                                <p>Google returned no special hours for this listing.</p>
+                                <p>
+                                  {busy
+                                    ? 'Loading Google hours…'
+                                    : 'Close and reopen to load hours.'}
+                                </p>
                               )}
                             </details>
                           )}

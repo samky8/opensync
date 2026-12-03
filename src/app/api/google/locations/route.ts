@@ -18,7 +18,8 @@ type Remote = {
   specialHours?: unknown;
 };
 const privateResponse = { headers: { 'Cache-Control': 'private, no-store' } };
-const readMask = 'name,title,storeCode,storefrontAddress,regularHours,specialHours';
+const readMask = 'name,title,storeCode,storefrontAddress';
+const remoteName = z.string().regex(googleLocationName, 'Invalid Google location');
 async function discovery(token: string) {
   const locations = new Map<string, Remote>();
   let page = '';
@@ -38,11 +39,21 @@ async function discovery(token: string) {
 }
 export async function GET(req: Request) {
   try {
-    const id = z.uuid().parse(new URL(req.url).searchParams.get('id'));
+    const query = new URL(req.url).searchParams;
+    const id = z.uuid().parse(query.get('id'));
+    const remoteId = remoteName.nullable().parse(query.get('remoteId'));
     const { location, user } = await locationAccess(id, true);
     if ((await planFor(location.organizationId)) === 'free') throw new Error('Google requires Pro');
     await rateLimit(`google-locations:${user.id}`, 12);
     const { token } = await googleAccess(id);
+    if (remoteId) {
+      const listing: Remote = await googleFetch(
+        `${businessInformationUrl}/${remoteId}?readMask=name,regularHours,specialHours`,
+        token,
+      );
+      if (listing.name !== remoteId) throw new Error('Google location not found');
+      return Response.json({ listing }, privateResponse);
+    }
     return Response.json({ locations: await discovery(token) }, privateResponse);
   } catch (e) {
     return apiError(e);
@@ -53,10 +64,7 @@ export async function POST(req: Request) {
     checkOrigin(req);
     const body = await req.json();
     const id = z.uuid().parse(body.id);
-    const remoteId = z
-      .string()
-      .regex(googleLocationName, 'Invalid Google location')
-      .parse(body.remoteId);
+    const remoteId = remoteName.parse(body.remoteId);
     const { location, user } = await locationAccess(id, true);
     if ((await planFor(location.organizationId)) === 'free') throw new Error('Google requires Pro');
     await rateLimit(`google-locations:${user.id}`, 12);

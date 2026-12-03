@@ -1,68 +1,87 @@
-import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { and, eq, gt } from 'drizzle-orm';
+import { db } from '@/db';
 import {
   assertGoogle,
   businessManageScope,
   changeGoogleConnection,
-  validState,
+  googleOAuthStateHash,
+  googleOAuthVerifier,
+  GoogleError,
   tokenExchange,
   redirectUri,
   encrypt,
 } from '@/lib/google';
 import { locationAccess, appUrl, planFor } from '@/lib/server';
-import { connections } from '@/db/schema';
-import { z } from 'zod';
-
-const oauthState = z.object({
-  state: z.string(),
-  id: z.uuid(),
-  userId: z.string(),
-  verifier: z.string(),
-});
+import { connections, socialOauth } from '@/db/schema';
+import { requireUser } from '@/lib/supabase';
 
 export async function GET(req: Request) {
-  const jar = await cookies();
   const destination = new URL('/dashboard?tab=integrations#google-connection', appUrl());
-  let error = 'Google authorization failed. Please try connecting again.';
+  let step = 'configuration';
+  let error = 'Google authorization is unavailable. Try again from Connections.';
   try {
     assertGoogle();
-    const saved = jar.get('google_oauth')?.value;
-    const state = oauthState.parse(saved ? JSON.parse(saved) : null);
     const url = new URL(req.url);
-    if (!validState(url.searchParams.get('state'), state.state))
-      throw new Error('Invalid OAuth state');
-    const { user, location } = await locationAccess(state.id, true);
-    if (user.id !== state.userId) throw new Error('Invalid OAuth session');
-    destination.searchParams.set('location', state.id);
+    const state = url.searchParams.get('state');
+    step = 'session';
+    error = 'Sign in to OpenSync again, then reconnect Google from Connections.';
+    const user = await requireUser();
+    step = 'state';
+    error =
+      'This Google connection attempt expired or was already used. Start again from Connections.';
+    if (!state || !/^[a-f0-9]{64}$/.test(state)) throw new Error('Invalid OAuth state');
+    const [pending] = await db()
+      .delete(socialOauth)
+      .where(
+        and(
+          eq(socialOauth.stateHash, googleOAuthStateHash(state)),
+          eq(socialOauth.userId, user.id),
+          gt(socialOauth.expiresAt, new Date()),
+        ),
+      )
+      .returning({ locationId: socialOauth.locationId });
+    if (!pending) throw new Error('No pending Google authorization');
+    destination.searchParams.set('location', pending.locationId);
+    step = 'workspace';
+    error = 'You no longer have permission to connect Google for this workspace.';
+    const { location } = await locationAccess(pending.locationId, true);
     const code = url.searchParams.get('code');
     if (!code) {
-      if (url.searchParams.get('error') === 'access_denied')
-        error = 'Google authorization was cancelled.';
+      step = 'consent';
+      error =
+        url.searchParams.get('error') === 'access_denied'
+          ? 'Google authorization was cancelled.'
+          : 'Google did not return an authorization code. Reconnect from Connections.';
       throw new Error('Missing OAuth code');
     }
     if ((await planFor(location.organizationId)) === 'free') {
       error = 'Google synchronization requires Pro.';
       throw new Error('Google plan changed');
     }
+    step = 'token';
+    error = 'Google could not finish authorizing OpenSync. Try connecting again from Connections.';
     const token = await tokenExchange({
       grant_type: 'authorization_code',
       code,
-      code_verifier: state.verifier,
+      code_verifier: googleOAuthVerifier(state),
       redirect_uri: redirectUri(),
     });
     if (!token.refresh_token || !token.scope?.split(/\s+/).includes(businessManageScope)) {
       error = 'Allow OpenSync to manage your Business Profile when reconnecting.';
       throw new Error('Missing Google authorization');
     }
+    step = 'storage';
+    error = 'OpenSync could not save the Google connection. Try connecting again from Connections.';
     const encryptedTokens = encrypt({
       access_token: token.access_token,
       refresh_token: token.refresh_token,
       expires_at: Date.now() + token.expires_in * 1000,
     });
-    await changeGoogleConnection(state.id, async (tx) => {
+    await changeGoogleConnection(pending.locationId, async (tx) => {
       await tx
         .insert(connections)
-        .values({ locationId: state.id, encryptedTokens })
+        .values({ locationId: pending.locationId, encryptedTokens })
         .onConflictDoUpdate({
           target: connections.locationId,
           set: {
@@ -73,10 +92,17 @@ export async function GET(req: Request) {
           },
         });
     });
-  } catch {
+  } catch (failure) {
+    console.warn(
+      JSON.stringify({
+        event: 'google_oauth_incomplete',
+        step,
+        providerStatus: failure instanceof GoogleError ? failure.status : undefined,
+      }),
+    );
     destination.searchParams.set('error', error);
   }
   const response = NextResponse.redirect(destination);
-  response.cookies.set('google_oauth', '', { path: '/api/google', maxAge: 0 });
+  response.headers.set('Cache-Control', 'private, no-store');
   return response;
 }

@@ -8,7 +8,6 @@ const shared = vi.hoisted(() => ({
   user: '11111111-1111-4111-8111-111111111111',
   googleCalls: [] as { path: string; body: string }[],
   googleFailure: 0,
-  googleCookie: '',
   useGoogleTransport: false,
   afterPublish: [] as Array<() => Promise<void>>,
   billingPortal: vi.fn(),
@@ -20,14 +19,6 @@ vi.mock('next/server', async (importOriginal) => ({
   after: (task: () => Promise<void>) => {
     shared.afterPublish.push(task);
   },
-}));
-vi.mock('next/headers', () => ({
-  cookies: async () => ({
-    get: () => ({ value: shared.googleCookie }),
-    set: (_name: string, value: string) => {
-      shared.googleCookie = value;
-    },
-  }),
 }));
 vi.mock('../src/lib/supabase', () => ({
   requireUser: async () => ({ id: shared.user, email: 'test@example.com' }),
@@ -802,6 +793,9 @@ describe('real SQL application flows', () => {
           locations: [{ name: 'locations/456', title: 'Second location' }],
         }),
       )
+      .mockImplementationOnce(() =>
+        Response.json({ name: 'locations/456', regularHours: { periods: [] } }),
+      )
       .mockImplementationOnce(() => Response.json({ name: 'locations/456' }));
     vi.stubGlobal('fetch', googleTransport);
     try {
@@ -814,22 +808,37 @@ describe('real SQL application flows', () => {
       );
       expect(connect.status).toBe(200);
       const authorization = new URL((await connect.json()).url);
-      const { verifier } = JSON.parse(shared.googleCookie);
-      expect(authorization.searchParams.get('code_challenge')).toBe(
-        createHash('sha256').update(verifier).digest('base64url'),
-      );
       const callback = new URL('/api/google/callback', 'http://localhost:3000');
-      callback.searchParams.set('state', authorization.searchParams.get('state')!);
+      const state = authorization.searchParams.get('state')!;
+      callback.searchParams.set('state', state);
       callback.searchParams.set('code', 'authorization-code');
+      const originalUser = shared.user;
+      shared.user = randomUUID();
+      try {
+        const rejected = await googleCallback(new Request(callback));
+        expect(new URL(rejected.headers.get('location')!).searchParams.get('error')).toMatch(
+          /expired or was already used/,
+        );
+        expect(googleTransport).not.toHaveBeenCalled();
+      } finally {
+        shared.user = originalUser;
+      }
       const response = await googleCallback(new Request(callback));
       const destination = new URL(response.headers.get('location')!);
       expect(destination.searchParams.get('location')).toBe(id);
       expect(destination.searchParams.has('error')).toBe(false);
-      expect(response.headers.get('set-cookie')).toContain('Path=/api/google');
-      expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
-      expect((googleTransport.mock.calls[0][1].body as URLSearchParams).get('code_verifier')).toBe(
-        verifier,
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      const verifier = (googleTransport.mock.calls[0][1].body as URLSearchParams).get(
+        'code_verifier',
+      )!;
+      expect(authorization.searchParams.get('code_challenge')).toBe(
+        createHash('sha256').update(verifier).digest('base64url'),
       );
+      const replay = await googleCallback(new Request(callback));
+      expect(new URL(replay.headers.get('location')!).searchParams.get('error')).toMatch(
+        /expired or was already used/,
+      );
+      expect(googleTransport).toHaveBeenCalledTimes(1);
       const [connection] = (
         await pg.query<{ status: string; remote_id: string | null; encrypted_tokens: string }>(
           'select status, remote_id, encrypted_tokens from connections where location_id=$1',
@@ -849,9 +858,22 @@ describe('real SQL application flows', () => {
         (await discovery.json()).locations.map((location: { name: string }) => location.name),
       ).toEqual(['locations/123', 'locations/456']);
       expect(new URL(googleTransport.mock.calls[1][0]).pathname).toBe('/v1/accounts/-/locations');
+      expect(new URL(googleTransport.mock.calls[1][0]).searchParams.get('readMask')).toBe(
+        'name,title,storeCode,storefrontAddress',
+      );
       expect(new URL(googleTransport.mock.calls[2][0]).searchParams.get('pageToken')).toBe(
         'page+2',
       );
+      const hours = await googleLocations(
+        new Request(`http://localhost:3000/api/google/locations?id=${id}&remoteId=locations%2F456`),
+      );
+      expect((await hours.json()).listing).toEqual({
+        name: 'locations/456',
+        regularHours: { periods: [] },
+      });
+      const hoursRequest = new URL(googleTransport.mock.calls[3][0]);
+      expect(hoursRequest.pathname).toBe('/v1/locations/456');
+      expect(hoursRequest.searchParams.get('readMask')).toBe('name,regularHours,specialHours');
       const selected = await selectGoogleLocation(
         new Request('http://localhost:3000/api/google/locations', {
           method: 'POST',

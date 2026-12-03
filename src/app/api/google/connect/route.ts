@@ -1,6 +1,13 @@
-import { cookies } from 'next/headers';
 import { createHash, randomBytes } from 'node:crypto';
-import { assertGoogle, businessManageScope, redirectUri } from '@/lib/google';
+import { db } from '@/db';
+import { socialOauth } from '@/db/schema';
+import {
+  assertGoogle,
+  businessManageScope,
+  googleOAuthStateHash,
+  googleOAuthVerifier,
+  redirectUri,
+} from '@/lib/google';
 import { apiError, checkOrigin, locationAccess, planFor, rateLimit } from '@/lib/server';
 import { z } from 'zod';
 export async function POST(req: Request) {
@@ -12,19 +19,16 @@ export async function POST(req: Request) {
     if ((await planFor(location.organizationId)) === 'free')
       throw new Error('Google synchronization requires Pro');
     const state = randomBytes(32).toString('hex');
-    const verifier = randomBytes(32).toString('base64url');
+    const verifier = googleOAuthVerifier(state);
     await rateLimit(`google-connect:${user.id}`, 10);
-    (await cookies()).set(
-      'google_oauth',
-      JSON.stringify({ state, id, userId: user.id, verifier }),
-      {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        path: '/api/google',
-        maxAge: 600,
-      },
-    );
+    await db()
+      .insert(socialOauth)
+      .values({
+        stateHash: googleOAuthStateHash(state),
+        locationId: location.id,
+        userId: user.id,
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+      });
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.search = new URLSearchParams({
       client_id: process.env.GOOGLE_CLIENT_ID!,
@@ -37,7 +41,10 @@ export async function POST(req: Request) {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
     }).toString();
-    return Response.json({ url: url.toString() });
+    return Response.json(
+      { url: url.toString() },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
   } catch (e) {
     return apiError(e);
   }
