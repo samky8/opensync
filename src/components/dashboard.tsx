@@ -56,7 +56,6 @@ import {
   Paintbrush,
   LayoutGrid,
   ListChecks,
-  Info,
   Layers3,
 } from 'lucide-react';
 import { Button } from './ui/button';
@@ -3482,16 +3481,25 @@ Implementation requirements:
                       <div className="connection-card-heading">
                         <span className="connection-brand google-brand" aria-hidden="true" />
                         <h2>Google Business Profile</h2>
-                        <span className="connection-plan-pill">
-                          <ProBadge /> Pro
-                        </span>
+                        {plan === 'free' ? (
+                          <span className="connection-plan-pill">
+                            <ProBadge /> Pro
+                          </span>
+                        ) : (
+                          <span
+                            className={`connection-status-pill${googleConnected ? ' is-connected' : ''}`}
+                          >
+                            {googleConnected && <Check size={14} aria-hidden="true" />}
+                            {googleConnected ? 'Connected' : 'Not connected'}
+                          </span>
+                        )}
                       </div>
                       <p className="muted">
                         Connect a listing to publish regular and special hours to Google Search and
                         Maps.
                       </p>
                       <div className="connection-detail-row">
-                        <Info size={18} />
+                        <Store size={18} aria-hidden="true" />
                         <span>
                           {!detail?.googleConfigured ? (
                             'Google connection is unavailable on this deployment.'
