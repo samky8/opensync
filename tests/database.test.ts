@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { readFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -69,7 +70,7 @@ import { defaultSchedule, resetWidgetToDefaults } from '../src/lib/domain';
 import { POST as claimTrial } from '../src/app/api/trial/route';
 import { POST as billing } from '../src/app/api/billing/route';
 import { POST as webhook } from '../src/app/api/billing/webhook/route';
-import { accountEntitlementsFor, entitlementsFor, planFor } from '../src/lib/server';
+import { accountEntitlementsFor, apiError, entitlementsFor, planFor } from '../src/lib/server';
 import { runNotificationChecks, sendOneNotificationEmail } from '../src/lib/notification-system';
 const pg = new PGlite();
 const migratedAccount = randomUUID();
@@ -659,17 +660,35 @@ describe('real SQL application flows', () => {
     expect(
       (
         await pg.query(
-          'select hours_status,hours_results from notification_checks where location_id=$1',
+          'select hours_status, hours_checked_at, manual_checked_at from notification_checks where location_id=$1',
           [id],
         )
       ).rows[0],
-    ).toMatchObject({ hours_status: 'issues' });
+    ).toMatchObject({
+      hours_status: 'issues',
+      hours_checked_at: new Date(result.checkedAt),
+      manual_checked_at: new Date(result.checkedAt),
+    });
 
     const second = await scan();
     expect(second.status).toBe(429);
     expect(await second.json()).toMatchObject({
       error: 'Please wait 5 minutes before running another scan.',
     });
+  });
+  it('keeps failed database queries and their parameters out of API responses', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const response = apiError(
+        new DrizzleQueryError('update notification_checks set hours_status=$1', ['private value']),
+      );
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        error: 'Unable to complete this request. Please try again.',
+      });
+    } finally {
+      log.mockRestore();
+    }
   });
   it('deduplicates Christmas reminders, honors opt-outs at delivery time and sends opted-in email', async () => {
     const preferences = {

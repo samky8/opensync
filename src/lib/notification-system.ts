@@ -1,6 +1,6 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Temporal } from '@js-temporal/polyfill';
 import { db } from '@/db';
 import * as t from '@/db/schema';
@@ -224,11 +224,10 @@ async function claimHealthCheck(
         : null;
       if (previous && previous.getTime() + manualCooldownMs > now.getTime())
         throw new HealthCheckCooldownError(new Date(previous.getTime() + manualCooldownMs));
-      await tx.execute(sql`
-        update notification_checks
-        set hours_checked_at=${now}, manual_checked_at=${now}, hours_status='pending'
-        where location_id=${locationId}
-      `);
+      await tx
+        .update(t.notificationChecks)
+        .set({ hoursCheckedAt: now, manualCheckedAt: now, hoursStatus: 'pending' })
+        .where(eq(t.notificationChecks.locationId, locationId));
       const rows = await tx.execute(sql`
         select l.id, l.organization_id, l.published_version, r.snapshot,
           c.remote_id, c.status as connection_status
@@ -257,12 +256,13 @@ async function claimHealthCheck(
       for update of l skip locked limit 1
     `);
     if (!rows[0]) return null;
-    await tx.execute(sql`
-      insert into notification_checks(location_id, hours_checked_at, hours_status)
-      values(${String(rows[0].id)}, ${now}, 'pending')
-      on conflict(location_id) do update
-      set hours_checked_at=excluded.hours_checked_at, hours_status='pending'
-    `);
+    await tx
+      .insert(t.notificationChecks)
+      .values({ locationId: String(rows[0].id), hoursCheckedAt: now, hoursStatus: 'pending' })
+      .onConflictDoUpdate({
+        target: t.notificationChecks.locationId,
+        set: { hoursCheckedAt: now, hoursStatus: 'pending' },
+      });
     return rows[0] as ClaimedHealthCheck;
   });
 }
@@ -417,7 +417,8 @@ async function checkOneHoursDiscrepancy(now: Date) {
 
 async function queueWeeklySummaries(now: Date) {
   if (now.getUTCDay() !== 1) return 0;
-  const week = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
+  const weekStart = new Date(now.getTime() - 7 * 86400000).toISOString();
+  const week = weekStart.slice(0, 10);
   const users = await db().execute(sql`
     select distinct m.user_id
     from memberships m join preferences p on p.user_id=m.user_id
@@ -431,8 +432,8 @@ async function queueWeeklySummaries(now: Date) {
         count(distinct l.id)::int as locations
       from memberships m
       join locations l on l.organization_id=m.organization_id
-      left join activity a on a.location_id=l.id and a.created_at >= ${new Date(now.getTime() - 7 * 86400000)}
-      left join jobs j on j.location_id=l.id and j.created_at >= ${new Date(now.getTime() - 7 * 86400000)}
+      left join activity a on a.location_id=l.id and a.created_at >= ${weekStart}
+      left join jobs j on j.location_id=l.id and j.created_at >= ${weekStart}
       where m.user_id=${String(user.user_id)}
     `);
     const changes = Number(summary?.changes || 0),
@@ -450,11 +451,12 @@ async function queueWeeklySummaries(now: Date) {
 }
 
 async function checkSocialPublishingIssues(now: Date) {
+  const since = new Date(now.getTime() - 86400000).toISOString();
   const rows = await db().execute(sql`
     select s.id, s.platform, s.location_id, l.organization_id
     from social_publications s join locations l on l.id=s.location_id
     where s.status in ('failed', 'unknown')
-      and s.updated_at >= ${new Date(now.getTime() - 86400000)}
+      and s.updated_at >= ${since}
       and not exists (
         select 1 from notifications n where n.organization_id=l.organization_id
           and n.kind='publishing_issue' and n.dedupe_key='social:' || s.id::text

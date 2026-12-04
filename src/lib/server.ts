@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, eq, desc, sql } from 'drizzle-orm';
+import { and, eq, desc, DrizzleQueryError, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import * as t from '@/db/schema';
 import { requireUser } from './supabase';
@@ -233,6 +233,13 @@ export function checkOrigin(req: Request, allowBearer = false) {
 }
 export function apiError(e: unknown) {
   const message = e instanceof Error ? e.message : 'Request failed';
+  if (e instanceof DrizzleQueryError || message.startsWith('Failed query:')) {
+    console.error(JSON.stringify({ event: 'request_failed', type: 'database_query' }));
+    return Response.json(
+      { error: 'Unable to complete this request. Please try again.' },
+      { status: 500 },
+    );
+  }
   const safe =
     /setup required|sign in|access denied|not found|requires|overlap|changed|Publish|Invalid|Too many|confirmation|cancel|owner|configured|Google|Meta|Stripe|date|limit|Select|Pro|Business|expiry|scheduled|subscription|Refresh|version|connection/i.test(
       message,
