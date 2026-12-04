@@ -217,8 +217,24 @@ There is no deployed URL or connected production service included in this worksp
 | `src/components/`                                          | Dashboard, editors, reusable widget and UI components       |
 | `src/app/embed/`, `src/app/api/public/`, `public/embed.js` | Public embedding surface                                    |
 | `tests/`, `e2e/`                                           | Domain, SQL, provider-contract and browser tests            |
+| `src/app/mcp/`, `src/lib/chatgpt-app.ts`                   | ChatGPT MCP tools and interactive hours preview             |
 
 See [architecture and operational limits](docs/ARCHITECTURE.md) before extending the app.
+
+## ChatGPT hours app
+
+The stateless MCP endpoint is `/mcp`. `preview_hours_widget` is anonymous; account, draft,
+and publishing tools require OAuth and reuse the existing Supabase identity boundary,
+membership checks, schedule validation, optimistic draft versions, idempotent revisions,
+and stable website embeds. Configure `CHATGPT_AUTHORIZATION_SERVER` with an OAuth 2.1 issuer
+that satisfies the MCP authorization specification. Supabase login tokens are accepted by
+the resource server, but Supabase Auth alone does not supply the required ChatGPT client
+registration/resource-parameter flow.
+
+For local testing, expose `http://localhost:3000/mcp` through an HTTPS development tunnel,
+add that URL in ChatGPT developer mode, and refresh the app after tool or metadata changes.
+Do not enable authenticated publishing until OAuth discovery, PKCE, audience/resource checks,
+and redirect URIs have been verified against a staging account.
 
 # Native iOS companion
 
