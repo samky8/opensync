@@ -122,7 +122,7 @@ export default async function Home() {
         <section className="hero">
           <HeroShader />
           <RevealHeading>
-            Manage your business hours <em>in one place.</em>
+            Update your business hours once, <em>automatically synced everywhere.</em>
           </RevealHeading>
           <p>{description}</p>
           <div className="hero-actions">
