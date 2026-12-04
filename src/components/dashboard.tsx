@@ -1180,36 +1180,40 @@ Implementation requirements:
       id: 'google-connection',
       icon: '/images/google.svg',
       label: 'Google Business Profile',
-      connected: googleConnected,
-      copy: googleConnected
-        ? 'Business location linked'
-        : currentConnection?.status === 'select_location'
-          ? 'Choose a business location'
-          : !demo && currentConnection === undefined
-            ? 'Checking connection…'
-            : 'Link your business location',
+      connected: demo || googleConnected,
+      copy: demo
+        ? 'Juniper & Oak'
+        : googleConnected
+          ? 'Business location linked'
+          : currentConnection?.status === 'select_location'
+            ? 'Choose a business location'
+            : !demo && currentConnection === undefined
+              ? 'Checking connection…'
+              : 'Link your business location',
     },
     {
       id: 'facebook-connection',
       icon: '/images/facebook.svg',
       label: 'Facebook',
-      connected: facebookAccounts.length > 0,
-      copy:
-        facebookAccounts.map((account) => account.name).join(', ') ||
-        socialConnectionMessage ||
-        'Link a Facebook Page',
+      connected: demo || facebookAccounts.length > 0,
+      copy: demo
+        ? 'Juniper & Oak'
+        : facebookAccounts.map((account) => account.name).join(', ') ||
+          socialConnectionMessage ||
+          'Link a Facebook Page',
     },
     {
       id: 'instagram-connection',
       icon: '/images/instagram.svg',
       label: 'Instagram',
-      connected: instagramAccounts.length > 0,
-      copy:
-        instagramAccounts
-          .map((account) => (account.instagramName ? `@${account.instagramName}` : account.name))
-          .join(', ') ||
-        socialConnectionMessage ||
-        'Link a professional account',
+      connected: demo || instagramAccounts.length > 0,
+      copy: demo
+        ? '@juniperandoak'
+        : instagramAccounts
+            .map((account) => (account.instagramName ? `@${account.instagramName}` : account.name))
+            .join(', ') ||
+          socialConnectionMessage ||
+          'Link a professional account',
     },
   ];
   const systemHealth = demo ? demoSystemHealth : (detail?.systemHealth ?? pendingSystemHealth);
@@ -2032,9 +2036,9 @@ Implementation requirements:
                     </div>
                   </section>
                   <div
-                    className={`${styles.dashboardGrid} ${setupDismissed ? styles.setupDismissed : ''}`}
+                    className={`${styles.dashboardGrid} ${demo || setupDismissed ? styles.setupDismissed : ''}`}
                   >
-                    <section className={styles.card} hidden={setupDismissed}>
+                    <section className={styles.card} hidden={demo || setupDismissed}>
                       <div className={styles.cardHeading}>
                         <h2>Setup progress</h2>
                         <div className={styles.setupHeadingActions}>
