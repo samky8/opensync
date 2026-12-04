@@ -12,6 +12,7 @@ import {
   decrypt,
   googleFetch,
   GoogleError,
+  tokenExchange,
 } from '../src/lib/google';
 import { defaultSchedule } from '../src/lib/domain';
 afterEach(() => vi.unstubAllGlobals());
@@ -58,6 +59,32 @@ describe('Google contract', () => {
     });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 403 })));
     await expect(googleFetch('https://example.com', 'secret')).rejects.toBeInstanceOf(GoogleError);
+  });
+  it('distinguishes a rejected OAuth client from a rejected code without exposing the response text', async () => {
+    const provider = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ error: 'invalid_client' }, { status: 401 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: 'invalid_grant', error_description: 'code_verifier rejected: private code' },
+          { status: 400 },
+        ),
+      );
+    vi.stubGlobal('fetch', provider);
+    const exchange = () => tokenExchange({ grant_type: 'authorization_code', code: 'test-code' });
+    await expect(exchange()).rejects.toMatchObject({
+      status: 403,
+      httpStatus: 401,
+      providerCode: 'invalid_client',
+    });
+    const error = await exchange().catch((failure) => failure);
+    expect(error).toMatchObject({
+      status: 401,
+      httpStatus: 400,
+      providerCode: 'invalid_grant',
+      detail: 'pkce',
+    });
+    expect(error.message).not.toContain('private code');
   });
   it('checks Google limits before queuing a listing update', () => {
     const schedule = defaultSchedule();

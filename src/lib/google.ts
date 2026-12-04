@@ -99,7 +99,10 @@ export async function tokenExchange(values: Record<string, string>) {
     }),
     signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) throw new GoogleError(res.status === 400 ? 401 : res.status);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new GoogleTokenError(res.status, body?.error, body?.error_description);
+  }
   return (await res.json()) as {
     access_token: string;
     refresh_token?: string;
@@ -158,6 +161,42 @@ export class GoogleError extends Error {
         )[status] ??
         `Google request failed (${status})`,
     );
+  }
+}
+export class GoogleTokenError extends GoogleError {
+  readonly providerCode: string;
+  readonly detail?: 'pkce' | 'redirect_uri';
+
+  constructor(
+    public httpStatus: number,
+    code: unknown,
+    description: unknown,
+  ) {
+    const clientRejected =
+      code === 'invalid_client' || code === 'unauthorized_client' || code === 'deleted_client';
+    super(
+      clientRejected ? 403 : code === 'invalid_grant' ? 401 : httpStatus,
+      clientRejected
+        ? 'Google rejected OpenSync’s OAuth client credentials. The OpenSync deployment configuration needs to be corrected.'
+        : undefined,
+    );
+    this.providerCode =
+      clientRejected ||
+      code === 'invalid_grant' ||
+      code === 'invalid_request' ||
+      code === 'redirect_uri_mismatch'
+        ? code
+        : 'unclassified';
+    if (
+      code === 'redirect_uri_mismatch' ||
+      (typeof description === 'string' && /redirect[_ ]uri/i.test(description))
+    )
+      this.detail = 'redirect_uri';
+    if (
+      typeof description === 'string' &&
+      /code[_ ]verifier|code[_ ]challenge|PKCE/i.test(description)
+    )
+      this.detail = 'pkce';
   }
 }
 export async function googleFetch(path: string, token: string, init?: RequestInit) {

@@ -7,7 +7,7 @@ import {
   changeGoogleConnection,
   googleOAuthStateHash,
   googleOAuthVerifier,
-  GoogleError,
+  GoogleTokenError,
   tokenExchange,
   redirectUri,
   encrypt,
@@ -93,11 +93,28 @@ export async function GET(req: Request) {
         });
     });
   } catch (failure) {
+    const tokenFailure = failure instanceof GoogleTokenError ? failure : undefined;
+    if (
+      tokenFailure?.status === 403 &&
+      ['invalid_client', 'unauthorized_client', 'deleted_client'].includes(
+        tokenFailure.providerCode,
+      )
+    ) {
+      error = tokenFailure.message;
+    } else if (tokenFailure?.detail) {
+      error =
+        'Google could not verify this authorization request. Start a fresh attempt from OpenSync Connections.';
+    } else if (tokenFailure?.providerCode === 'invalid_grant') {
+      error =
+        'Google did not accept this authorization code. Start a fresh attempt from OpenSync Connections.';
+    }
     console.warn(
       JSON.stringify({
         event: 'google_oauth_incomplete',
         step,
-        providerStatus: failure instanceof GoogleError ? failure.status : undefined,
+        providerStatus: tokenFailure?.httpStatus,
+        providerCode: tokenFailure?.providerCode,
+        detail: tokenFailure?.detail,
       }),
     );
     destination.searchParams.set('error', error);
