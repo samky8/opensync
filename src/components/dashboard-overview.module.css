@@ -159,6 +159,11 @@
   .rightColumn { grid-column: auto; }
 }
 
+@media (max-width: 600px) {
+  .todayActionGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .todayActionGrid > button { min-height: 124px; }
+}
+
 @container (max-width: 800px) {
   .recommendation { grid-template-columns: 26px 1fr; }
   .recommendation button { grid-column: 1 / -1; justify-content: center; }

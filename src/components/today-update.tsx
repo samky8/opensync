@@ -1,11 +1,21 @@
 import { useId, useState } from 'react';
-import { CalendarDays } from 'lucide-react';
+import {
+  CalendarClock,
+  CalendarDays,
+  ClockArrowDown,
+  ClockArrowUp,
+  DoorClosed,
+} from 'lucide-react';
 import { formatIntervals, replaceException, type Interval, type Schedule } from '@/lib/domain';
 import { Button } from './ui/button';
 import styles from './dashboard-overview.module.css';
 
-const choices = ['Closing early', 'Closed today', 'Opening late'] as const;
-type Choice = (typeof choices)[number];
+const choices = [
+  { label: 'Closing early', Icon: ClockArrowDown },
+  { label: 'Closed today', Icon: DoorClosed },
+  { label: 'Opening late', Icon: ClockArrowUp },
+] as const;
+type Choice = (typeof choices)[number]['label'];
 
 export function TodayUpdate({
   schedule,
@@ -88,26 +98,28 @@ export function TodayUpdate({
       </div>
       {!choice ? (
         <>
-          <div className={styles.actionGrid}>
+          <div className={`${styles.actionGrid} ${styles.todayActionGrid}`}>
             {choices.map((item) => {
-              const unavailable = item !== 'Closed today' && !!shortcutReason;
+              const unavailable = item.label !== 'Closed today' && !!shortcutReason;
               return (
                 <button
-                  key={item}
+                  key={item.label}
                   type="button"
-                  aria-label={item}
+                  aria-label={item.label}
                   onClick={() => {
-                    setChoice(item);
-                    if (item === 'Closed today') setReview(true);
+                    setChoice(item.label);
+                    if (item.label === 'Closed today') setReview(true);
                   }}
                   disabled={unavailable}
                   aria-describedby={unavailable ? shortcutHelpId : undefined}
                 >
-                  {item}
+                  <item.Icon size={20} aria-hidden="true" />
+                  {item.label}
                 </button>
               );
             })}
             <button type="button" aria-label="Different hours today" onClick={onCustom}>
+              <CalendarClock size={20} aria-hidden="true" />
               Different hours today
             </button>
           </div>

@@ -2,6 +2,8 @@ import 'server-only';
 
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { weeklyFromGooglePeriods, type GoogleHoursPeriod } from './google-hours-import';
+import type { Interval } from './domain';
 
 const MAX_INPUT_LENGTH = 300;
 const MAX_HTML_BYTES = 1_500_000;
@@ -25,8 +27,9 @@ export type BusinessHoursCheck = {
 };
 
 export type CheckSchedule = {
-  source: 'Google Maps' | 'Business website' | 'Public scan';
+  source: 'Google Business Profile' | 'Business website' | 'Public scan';
   openNow: boolean | null;
+  temporarilyClosed: boolean;
   today: { day: string; hours: string };
   tomorrow: { day: string; hours: string };
 };
@@ -271,14 +274,27 @@ async function fetchWebsite(startUrl: URL) {
 
 type GooglePlace = {
   displayName?: { text?: string };
+  formattedAddress?: string;
   websiteUri?: string;
   googleMapsUri?: string;
-  regularOpeningHours?: { weekdayDescriptions?: string[] };
+  businessStatus?: 'OPERATIONAL' | 'CLOSED_TEMPORARILY' | 'CLOSED_PERMANENTLY';
+  regularOpeningHours?: { weekdayDescriptions?: string[]; periods?: GoogleHoursPeriod[] };
   currentOpeningHours?: { openNow?: boolean; weekdayDescriptions?: string[] };
+  timeZone?: { id?: string };
   utcOffsetMinutes?: number;
 };
 
-async function findGooglePlace(query: string) {
+function websiteHost(value: string | URL | undefined) {
+  if (!value) return undefined;
+  try {
+    const url = value instanceof URL ? value : new URL(value);
+    return url.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return undefined;
+  }
+}
+
+async function findGooglePlace(query: string, expectedWebsite?: URL) {
   const apiKey = process.env.GOOGLE_PLACES_API_KEY;
   if (!apiKey) return undefined;
   const response = await fetch('https://places.googleapis.com/v1/places:searchText', {
@@ -288,13 +304,68 @@ async function findGooglePlace(query: string) {
       'content-type': 'application/json',
       'x-goog-api-key': apiKey,
       'x-goog-fieldmask':
-        'places.displayName,places.websiteUri,places.googleMapsUri,places.regularOpeningHours,places.currentOpeningHours,places.utcOffsetMinutes',
+        'places.displayName,places.formattedAddress,places.websiteUri,places.googleMapsUri,places.businessStatus,places.regularOpeningHours,places.currentOpeningHours,places.timeZone,places.utcOffsetMinutes',
     },
-    body: JSON.stringify({ textQuery: query, maxResultCount: 1, languageCode: 'en' }),
+    body: JSON.stringify({
+      textQuery: query,
+      pageSize: expectedWebsite ? 5 : 1,
+      languageCode: 'en',
+    }),
   });
   if (!response.ok) throw new Error(`Google Places returned HTTP ${response.status}.`);
   const data = (await response.json()) as { places?: GooglePlace[] };
-  return data.places?.[0] ?? null;
+  const places = data.places || [];
+  if (!expectedWebsite) return places[0] ?? null;
+
+  const expectedHost = websiteHost(expectedWebsite);
+  const websiteMatch = places.find((place) => websiteHost(place.websiteUri) === expectedHost);
+  if (websiteMatch) return websiteMatch;
+
+  // A listing may not publish a website. Only accept that result when Google returned one
+  // unambiguous candidate; never substitute a different business's website match.
+  return places.length === 1 && !places[0].websiteUri ? places[0] : null;
+}
+
+export type GoogleBusinessHoursImport = {
+  name: string;
+  address?: string;
+  googleMapsUri?: string;
+  timezone?: string;
+  temporarilyClosed: boolean;
+  weekly: Interval[][];
+};
+
+export async function importGoogleBusinessHours(profile: {
+  name: string;
+  address?: string;
+  website?: string;
+}): Promise<GoogleBusinessHoursImport> {
+  if (!process.env.GOOGLE_PLACES_API_KEY)
+    throw new Error('Google hours import is not configured on this deployment.');
+
+  const expectedWebsite = profile.website ? websiteUrl(profile.website) : undefined;
+  const query = [profile.name, profile.address, profile.website].filter(Boolean).join(' ').trim();
+  const place = await findGooglePlace(query, expectedWebsite);
+  if (!place)
+    throw new Error('Google Business Profile not found. Check the business details and try again.');
+  if (place.businessStatus === 'CLOSED_PERMANENTLY')
+    throw new Error('Google Business Profile is marked permanently closed.');
+
+  const periods = place.regularOpeningHours?.periods;
+  if (!periods?.length)
+    throw new Error('Google Business Profile does not have regular hours to import.');
+  const weekly = weeklyFromGooglePeriods(periods);
+  if (!weekly.some((day) => day.length))
+    throw new Error('Google Business Profile hours could not be read.');
+
+  return {
+    name: place.displayName?.text || profile.name,
+    address: place.formattedAddress,
+    googleMapsUri: place.googleMapsUri,
+    timezone: place.timeZone?.id,
+    temporarilyClosed: place.businessStatus === 'CLOSED_TEMPORARILY',
+    weekly,
+  };
 }
 
 function googleSearchQuery(input: string) {
@@ -320,6 +391,23 @@ function friendlyError(error: unknown) {
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY_ALIASES = ['sun|su', 'mon|mo', 'tue|tu', 'wed|we', 'thu|th', 'fri|fr', 'sat|sa'];
 
+function isAllWeekZeroHours(lines: string[]) {
+  const coveredDays = new Set<number>();
+  let foundZeroHours = false;
+
+  for (const line of lines) {
+    if (!/00:00\s*[\u2013\u2014-]\s*00:00/i.test(line)) continue;
+    foundZeroHours = true;
+    DAY_ALIASES.forEach((aliases, index) => {
+      if (new RegExp(`\\b(?:${WEEKDAYS[index]}|${aliases})\\b`, 'i').test(line)) {
+        coveredDays.add(index);
+      }
+    });
+  }
+
+  return foundZeroHours && coveredDays.size === 7;
+}
+
 function dayIndexAtOffset(offsetMinutes = 0) {
   return new Date(Date.now() + offsetMinutes * 60_000).getUTCDay();
 }
@@ -341,11 +429,12 @@ function hoursForDay(lines: string[], dayIndex: number) {
   if (!line) return 'Not found in the public hours';
   const colon = line.indexOf(':');
   const firstHoursToken = line.search(/\b(?:closed|open 24)|\d/i);
-  const hours = colon >= 0
-    ? line.slice(colon + 1).trim()
-    : firstHoursToken >= 0
-      ? line.slice(firstHoursToken).trim()
-      : line;
+  const hours =
+    colon >= 0
+      ? line.slice(colon + 1).trim()
+      : firstHoursToken >= 0
+        ? line.slice(firstHoursToken).trim()
+        : line;
   return hours || line;
 }
 
@@ -354,12 +443,14 @@ function scheduleFromHours(
   source: CheckSchedule['source'],
   openNow: boolean | null,
   offsetMinutes = 0,
+  temporarilyClosed = isAllWeekZeroHours(lines),
 ): CheckSchedule {
   const todayIndex = dayIndexAtOffset(offsetMinutes);
   const tomorrowIndex = (todayIndex + 1) % 7;
   return {
     source,
-    openNow,
+    openNow: temporarilyClosed ? false : openNow,
+    temporarilyClosed,
     today: { day: WEEKDAYS[todayIndex], hours: hoursForDay(lines, todayIndex) },
     tomorrow: { day: WEEKDAYS[tomorrowIndex], hours: hoursForDay(lines, tomorrowIndex) },
   };
@@ -369,24 +460,59 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
   const input = rawInput.trim().slice(0, MAX_INPUT_LENGTH);
   if (!input) throw new Error('Enter a business name or public website URL.');
 
+  let url = websiteUrl(input);
+  let page: Awaited<ReturnType<typeof fetchWebsite>> | undefined;
+  let parsed: ParsedWebsiteHours | undefined;
+  let websiteError: string | undefined;
+
+  // Resolve a submitted website before searching Google. A business name from structured data
+  // is a much stronger Places query than a raw domain, and the returned listing is verified by
+  // matching its published website host.
+  if (url) {
+    try {
+      page = await fetchWebsite(url);
+      url = page.url;
+      parsed = parseWebsiteHours(page.html);
+    } catch (error) {
+      websiteError = friendlyError(error);
+    }
+  }
+
   let place: GooglePlace | null | undefined;
   let googleError: string | undefined;
   try {
-    place = await findGooglePlace(googleSearchQuery(input));
+    const query = parsed?.name
+      ? `${parsed.name} ${url?.hostname || ''}`.trim()
+      : googleSearchQuery(input);
+    place = await findGooglePlace(query, url);
   } catch (error) {
     googleError = friendlyError(error);
   }
 
-  let url = websiteUrl(input);
   if (!url && place?.websiteUri) url = websiteUrl(place.websiteUri);
-  const name = place?.displayName?.text || url?.hostname.replace(/^www\./, '') || input;
+  if (url && !page && !websiteError) {
+    try {
+      page = await fetchWebsite(url);
+      url = page.url;
+      parsed = parseWebsiteHours(page.html);
+    } catch (error) {
+      websiteError = friendlyError(error);
+    }
+  }
+
+  const name =
+    place?.displayName?.text || parsed?.name || url?.hostname.replace(/^www\./, '') || input;
   const findings: CheckFinding[] = [];
   const googleHours = place?.currentOpeningHours || place?.regularOpeningHours;
+  const temporarilyClosed =
+    place?.businessStatus === 'CLOSED_TEMPORARILY' ||
+    isAllWeekZeroHours(googleHours?.weekdayDescriptions || []);
   let schedule = scheduleFromHours(
     googleHours?.weekdayDescriptions || [],
-    place ? 'Google Maps' : 'Public scan',
+    place ? 'Google Business Profile' : 'Public scan',
     place?.currentOpeningHours?.openNow ?? null,
     place?.utcOffsetMinutes,
+    temporarilyClosed,
   );
 
   if (process.env.GOOGLE_PLACES_API_KEY) {
@@ -394,7 +520,7 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
       googleError
         ? {
             source: 'google',
-            label: 'Google Maps',
+            label: 'Google Business Profile',
             detail: googleError,
             status: 'Unavailable',
             tone: 'warn',
@@ -402,16 +528,23 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
         : place
           ? {
               source: 'google',
-              label: 'Google Maps',
-              detail: googleHours?.weekdayDescriptions?.length
-                ? `${googleHours.weekdayDescriptions.length} days of hours published`
-                : 'Business found, but no regular hours were returned',
-              status: googleHours?.weekdayDescriptions?.length ? 'Found' : 'Review',
-              tone: googleHours?.weekdayDescriptions?.length ? 'good' : 'warn',
+              label: 'Google Business Profile',
+              detail: temporarilyClosed
+                ? 'The public Google listing is marked temporarily closed'
+                : googleHours?.weekdayDescriptions?.length
+                  ? `${googleHours.weekdayDescriptions.length} days of live Google hours published`
+                  : 'Business found on Google, but no regular hours were returned',
+              status: temporarilyClosed
+                ? 'Temporarily closed'
+                : googleHours?.weekdayDescriptions?.length
+                  ? 'Found'
+                  : 'Review',
+              tone:
+                temporarilyClosed || !googleHours?.weekdayDescriptions?.length ? 'warn' : 'good',
             }
           : {
               source: 'google',
-              label: 'Google Maps',
+              label: 'Google Business Profile',
               detail: 'No matching business was found',
               status: 'Not found',
               tone: 'warn',
@@ -420,7 +553,7 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
   } else {
     findings.push({
       source: 'google',
-      label: 'Google Maps',
+      label: 'Google Business Profile',
       detail: 'Google comparison is not configured; website results below are still live',
       status: 'Not checked',
       tone: 'neutral',
@@ -438,16 +571,18 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
     return { name, findings, schedule };
   }
 
-  try {
-    const page = await fetchWebsite(url);
-    const parsed = parseWebsiteHours(page.html);
+  if (page && parsed) {
     if (!googleHours?.weekdayDescriptions?.length) {
+      const websiteTemporarilyClosed = isAllWeekZeroHours(parsed.hours);
       schedule = scheduleFromHours(
         parsed.hours,
         'Business website',
         parsed.openNow,
+        0,
+        websiteTemporarilyClosed,
       );
     }
+    const websiteTemporarilyClosed = isAllWeekZeroHours(parsed.hours);
     const hoursDetail = parsed.hours.length
       ? parsed.hours.slice(0, 2).join(' · ')
       : 'No opening hours were detected on the home page';
@@ -463,8 +598,12 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
         source: 'hours',
         label: 'Published website hours',
         detail: hoursDetail,
-        status: parsed.hours.length ? 'Found' : 'Review',
-        tone: parsed.hours.length ? 'good' : 'warn',
+        status: websiteTemporarilyClosed
+          ? 'Temporarily closed'
+          : parsed.hours.length
+            ? 'Found'
+            : 'Review',
+        tone: websiteTemporarilyClosed || !parsed.hours.length ? 'warn' : 'good',
       },
       {
         source: 'status',
@@ -479,14 +618,14 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
       },
     );
     return { name: parsed.name || name, checkedUrl: page.url.href, findings, schedule };
-  } catch (error) {
-    findings.push({
-      source: 'website',
-      label: 'Business website',
-      detail: friendlyError(error),
-      status: 'Unavailable',
-      tone: 'warn',
-    });
-    return { name, checkedUrl: url.href, findings, schedule };
   }
+
+  findings.push({
+    source: 'website',
+    label: 'Business website',
+    detail: websiteError || 'The business website could not be checked.',
+    status: 'Unavailable',
+    tone: 'warn',
+  });
+  return { name, checkedUrl: url.href, findings, schedule };
 }

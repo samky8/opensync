@@ -9,6 +9,7 @@ const shared = vi.hoisted(() => ({
   user: '11111111-1111-4111-8111-111111111111',
   googleCalls: [] as { path: string; body: string }[],
   googleFailure: 0,
+  adminUser: null as { email: string; email_confirmed_at?: string } | null,
   useGoogleTransport: false,
   afterPublish: [] as Array<() => Promise<void>>,
   billingPortal: vi.fn(),
@@ -23,6 +24,10 @@ vi.mock('next/server', async (importOriginal) => ({
 }));
 vi.mock('../src/lib/supabase', () => ({
   requireUser: async () => ({ id: shared.user, email: 'test@example.com' }),
+  authConfigured: () => true,
+  supabase: async () => ({
+    auth: { getUser: async () => ({ data: { user: shared.adminUser }, error: null }) },
+  }),
 }));
 vi.mock('../src/lib/stripe', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/lib/stripe')>();
@@ -71,6 +76,7 @@ import { POST as claimTrial } from '../src/app/api/trial/route';
 import { POST as billing } from '../src/app/api/billing/route';
 import { POST as webhook } from '../src/app/api/billing/webhook/route';
 import { accountEntitlementsFor, apiError, entitlementsFor, planFor } from '../src/lib/server';
+import { getAdminAccount, listAdminAccounts } from '../src/lib/admin-accounts';
 import { runNotificationChecks, sendOneNotificationEmail } from '../src/lib/notification-system';
 const pg = new PGlite();
 const migratedAccount = randomUUID();
@@ -97,7 +103,7 @@ beforeAll(async () => {
   process.env.NEXT_PUBLIC_APP_URL = 'http://localhost:3000';
   process.env.DEV_PAID_FEATURES = 'false';
   await pg.exec(
-    `create schema auth; create role anon; create role authenticated; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz); create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$; grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`,
+    `create schema auth; create role anon; create role authenticated; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,created_at timestamptz default now()); create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$; grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`,
   );
   const migration = (await readFile('migrations/001_initial.sql', 'utf8')).replace(
     'create extension if not exists pgcrypto;',
@@ -137,6 +143,52 @@ beforeAll(async () => {
   shared.database = adapt(drizzle(pg));
 }, 30000);
 afterAll(async () => pg.close());
+
+it('requires a signed-in, verified internal administrator for account reads', async () => {
+  try {
+    await expect(listAdminAccounts('', '')).rejects.toThrow('NEXT_REDIRECT');
+    shared.adminUser = { email: 'other@example.com', email_confirmed_at: '2026-01-01' };
+    await expect(getAdminAccount(migratedAccount)).rejects.toThrow('NEXT_HTTP_ERROR_FALLBACK');
+    shared.adminUser = { email: 'samburke8@live.com' };
+    await expect(listAdminAccounts('', '')).rejects.toThrow('NEXT_HTTP_ERROR_FALLBACK');
+  } finally {
+    shared.adminUser = null;
+  }
+});
+
+it('finds admin accounts and returns effective billing and token-free connections', async () => {
+  const locationId = randomUUID();
+  shared.adminUser = { email: 'samburke8@Live.com', email_confirmed_at: '2026-01-01' };
+  try {
+    await pg.query('insert into locations(id,organization_id,draft) values($1,$2,$3)', [
+      locationId, legacyPaidWorkspace, JSON.stringify(defaultSchedule('Admin test profile')),
+    ]);
+    await pg.query(
+      "insert into connections(location_id,encrypted_tokens,status) values($1,'private-google-token','reconnect')",
+      [locationId],
+    );
+    await pg.query(
+      "insert into social_accounts(location_id,page_id,name,instagram_id,encrypted_token) values($1,'page-1','Example Page','instagram-1','private-social-token')",
+      [locationId],
+    );
+    for (const query of ['Admin test profile', 'cus_migrated', migratedAccount]) {
+      const result = await listAdminAccounts(query, '');
+      expect(result.accounts.map(({ id }) => id)).toEqual([migratedAccount]);
+    }
+    expect((await listAdminAccounts('%', '')).accounts).toEqual([]);
+    const details = await getAdminAccount(migratedAccount);
+    expect(details).toMatchObject({
+      entitlements: { plan: 'business' },
+      locations: [{ id: locationId, googleStatus: 'reconnect' }],
+      social: [{ locationId, name: 'Example Page', instagramId: 'instagram-1' }],
+    });
+    expect(JSON.stringify(details)).not.toMatch(/private-(google|social)-token/);
+  } finally {
+    shared.adminUser = null;
+    await pg.query('delete from locations where id=$1', [locationId]);
+  }
+});
+
 const post = async (body: unknown) => {
   const response = await POST(
     new Request('http://localhost:3000/api/manage', {

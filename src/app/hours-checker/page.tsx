@@ -72,21 +72,20 @@ export default async function HoursCheckerPage({
             </span>
             <h1>Are your customers seeing the right hours?</h1>
             <p>
-              Scan the hours published on your website and compare them with Google when available.
+              Scan the live public hours on a Google Business Profile and its business website.
             </p>
 
             <form action="/hours-checker#results" method="get" className="checker-form">
-              <label htmlFor="checker-business">Enter your business website</label>
+              <label htmlFor="checker-business">Enter a business name, website, or Google Maps URL</label>
               <div>
                 <Search size={18} aria-hidden="true" />
                 <input
                   id="checker-business"
                   name="business"
                   type="text"
-                  inputMode="url"
-                  autoComplete="url"
+                  autoComplete="organization"
                   defaultValue={submittedValue ?? ''}
-                  placeholder="e.g. yourbusiness.com"
+                  placeholder="e.g. Juniper & Oak Toronto"
                   required
                 />
                 <Button type="submit">

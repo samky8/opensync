@@ -15,6 +15,7 @@ import {
   Plug,
   History,
   Settings,
+  Shield,
   HelpCircle,
   HeartPulse,
   Lightbulb,
@@ -262,19 +263,27 @@ function Modal({
     d?.showModal();
     return () => d?.close();
   }, []);
+  const requestClose = () => {
+    if (
+      ref.current?.dataset.unsaved === 'true' &&
+      !window.confirm('Discard your unpublished changes and destination customizations?')
+    )
+      return;
+    onClose();
+  };
   return (
     <dialog
       ref={ref}
       className={`modal${wide ? ' modal-wide' : ''}`}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        requestClose();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) requestClose();
       }}
     >
-      <button className="modal-close icon-button" aria-label="Close dialog" onClick={onClose}>
+      <button className="modal-close icon-button" aria-label="Close dialog" onClick={requestClose}>
         <X size={20} />
       </button>
       {children}
@@ -363,6 +372,7 @@ export function Dashboard({
   initialLocations = emptyLocations,
   initialBilling = freeAccountBilling,
   initiallyOwnsWorkspace = false,
+  showAdmin = false,
   email = '',
   now: initialNow,
 }: {
@@ -371,6 +381,7 @@ export function Dashboard({
   initialLocations?: Location[];
   initialBilling?: AccountBilling;
   initiallyOwnsWorkspace?: boolean;
+  showAdmin?: boolean;
   email?: string;
   now: string;
 }) {
@@ -421,6 +432,12 @@ export function Dashboard({
       version: number;
       listing?: GoogleListing;
       error?: string;
+    }>(),
+    [googleHoursImport, setGoogleHoursImport] = useState<{
+      name: string;
+      address?: string;
+      timezone?: string;
+      temporarilyClosed: boolean;
     }>(),
     [remote, setRemote] = useState(''),
     [demoHistory, setDemoHistory] = useState([
@@ -1509,6 +1526,12 @@ Implementation requirements:
         ))}
         <div className="sidebar-bottom">
           <nav aria-label="Account">
+            {showAdmin && (
+              <Link href="/admin/accounts" className="nav-admin" aria-label="Admin" title="Admin" prefetch={false}>
+                <Shield size={18} aria-hidden="true" />
+                <span className="sidebar-text">Admin</span>
+              </Link>
+            )}
             <button
               aria-label="Settings"
               title="Settings"
@@ -1742,6 +1765,57 @@ Implementation requirements:
                   </div>
                 ) : step === 3 ? (
                   <>
+                    <div className="card padded">
+                      <div className="card-heading">
+                        <div>
+                          <h2>Start with your current Google hours.</h2>
+                          <p>
+                            Import the regular hours published on your Google Business Profile, then
+                            review them before saving.
+                          </p>
+                        </div>
+                        <Globe size={20} />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={busy || readonly || !selected}
+                        onClick={() =>
+                          act(async () => {
+                            const imported = (await request('/api/google/hours', {
+                              id: selected,
+                            })) as {
+                              name: string;
+                              address?: string;
+                              timezone?: string;
+                              temporarilyClosed: boolean;
+                              weekly: Schedule['weekly'];
+                            };
+                            setDraft((current) => ({
+                              ...current,
+                              weekly: imported.weekly,
+                              timezone: imported.timezone || current.timezone,
+                            }));
+                            setGoogleHoursImport(imported);
+                            notify(
+                              `Imported current hours from ${imported.name}. Review them below.`,
+                            );
+                          })
+                        }
+                      >
+                        <RefreshCw size={16} />
+                        Import hours from Google
+                      </Button>
+                      {googleHoursImport && (
+                        <div className="notice" role="status">
+                          Imported from <strong>{googleHoursImport.name}</strong>
+                          {googleHoursImport.address ? ` · ${googleHoursImport.address}` : ''}.
+                          {googleHoursImport.temporarilyClosed
+                            ? ' Google currently marks this business temporarily closed; its regular hours are shown below.'
+                            : ' Review each day before continuing.'}
+                        </div>
+                      )}
+                    </div>
                     <WeeklyEditor draft={draft} onChange={setDraft} />
                     <div className="modal-actions">
                       <Button
@@ -4327,7 +4401,9 @@ Implementation requirements:
       )}
       {modal && (
         <Modal
-          wide={modal === 'Post announcement' || modal.startsWith('announcement:')}
+          wide={
+            modal === 'publish' || modal === 'Post announcement' || modal.startsWith('announcement:')
+          }
           onClose={() => {
             if (!busy) setModal('');
           }}
@@ -4437,9 +4513,10 @@ Implementation requirements:
               paid={plan !== 'free'}
               google={googleHours && ['hours', 'special', 'all'].includes(publishScope)}
               googleLocationId={currentConnection?.remoteId?.replace('locations/', '')}
-              onSaveDraft={() =>
+              onDraftChange={setDraft}
+              onSaveDraft={(value) =>
                 act(async () => {
-                  await save();
+                  await save(value);
                   notify('Draft saved. Publish when you’re ready.');
                   setModal('');
                 })

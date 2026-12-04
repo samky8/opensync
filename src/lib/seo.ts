@@ -116,6 +116,14 @@ export const publicPages: PublicPage[] = [
     changeFrequency: 'monthly',
   },
   {
+    path: '/for-agencies',
+    title: 'Business Hours Widgets for Agencies | Custom Location Pricing',
+    description:
+      'Explore Google Maps-sourced hours for client websites and request custom OpenSync agency pricing based on the number of locations you serve.',
+    priority: 0.75,
+    changeFrequency: 'monthly',
+  },
+  {
     path: '/google-business-profile-sync',
     title: 'Google Business Profile Hours Sync',
     description:

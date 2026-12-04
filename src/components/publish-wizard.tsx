@@ -10,12 +10,19 @@ import {
   Facebook,
   Globe,
   Upload,
+  ChevronDown,
+  RotateCcw,
+  Maximize2,
+  Clock,
+  CalendarDays,
+  Megaphone,
 } from 'lucide-react';
 import { Button } from './ui/button';
 import { ProBadge } from './ui/pro-badge';
 import { plainRichText } from './rich-text';
 import { SavedBackgroundOptions, useSavedBackgrounds } from './saved-backgrounds';
-import type { Schedule } from '@/lib/domain';
+import { days, type Schedule } from '@/lib/domain';
+import { Periods } from './editors';
 import { publishChanges, scopeLabels, type PublishScope } from '@/lib/publish-scope';
 import {
   readSocialPresets,
@@ -50,7 +57,12 @@ type Design = SocialStyle & {
   caption: string;
   accountId: string;
 };
-type Outcome = { label: string; state: 'waiting' | 'working' | 'done' | 'error'; detail: string };
+type Outcome = {
+  id: string;
+  label: string;
+  state: 'waiting' | 'working' | 'done' | 'error';
+  detail: string;
+};
 
 export function socialPublishCopy(
   draft: Schedule,
@@ -222,7 +234,7 @@ function Artwork({
   );
 }
 
-export function PublishWizard({
+function LegacyPublishWizard({
   draft,
   published,
   scope,
@@ -248,7 +260,7 @@ export function PublishWizard({
   paid?: boolean;
   google: boolean;
   googleLocationId?: string;
-  onSaveDraft: () => Promise<void>;
+  onSaveDraft: (draft?: Schedule) => Promise<void>;
   onPublish: (google: boolean) => Promise<void>;
   onClose: () => void;
   onBusy: (busy: boolean) => void;
@@ -390,11 +402,21 @@ export function PublishWizard({
     setRunning(true);
     onBusy(true);
     const tasks: Outcome[] = [
-      ...(website ? [{ label: 'Website widgets', state: 'waiting' as const, detail: '' }] : []),
+      ...(website
+        ? [{ id: 'website', label: 'Website widgets', state: 'waiting' as const, detail: '' }]
+        : []),
       ...(website && includeGoogle
-        ? [{ label: 'Google Business Profile', state: 'waiting' as const, detail: '' }]
+        ? [
+            {
+              id: 'google',
+              label: 'Google Business Profile',
+              state: 'waiting' as const,
+              detail: '',
+            },
+          ]
         : []),
       ...chosen.map((channel) => ({
+        id: channel.id,
         label: `${channel.platform} ${channel.format}`,
         state: 'waiting' as const,
         detail: '',
@@ -1016,6 +1038,466 @@ export function PublishWizard({
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+function defaultDesigns(draft: Schedule, copy: { title: string; message: string }) {
+  return Object.fromEntries(
+    channels.map((channel) => [
+      channel.id,
+      {
+        ...copy,
+        headerText: '',
+        showHeaderText: false,
+        showBusinessName: true,
+        showBusinessLogo: false,
+        footer: draft.website || 'Plan your next visit.',
+        theme: 'accent',
+        accent: '#234d43',
+        caption: '',
+        accountId: '',
+      } satisfies Design,
+    ]),
+  ) as Record<string, Design>;
+}
+
+export function PublishWizard({
+  draft,
+  published,
+  scope,
+  locationId,
+  demo,
+  readonly,
+  paid = false,
+  google,
+  googleLocationId,
+  onSaveDraft,
+  onPublish,
+  onClose,
+  onBusy,
+  error,
+  onResetWidget,
+  onDraftChange,
+}: {
+  draft: Schedule;
+  published?: Schedule | null;
+  scope: PublishScope;
+  locationId: string;
+  demo: boolean;
+  readonly: boolean;
+  paid?: boolean;
+  google: boolean;
+  googleLocationId?: string;
+  onSaveDraft: (draft?: Schedule) => Promise<void>;
+  onPublish: (google: boolean, draft?: Schedule) => Promise<void>;
+  onClose: () => void;
+  onBusy: (busy: boolean) => void;
+  error?: string;
+  onResetWidget?: () => void;
+  onDraftChange?: (draft: Schedule) => void;
+}) {
+  const section = useRef<HTMLElement>(null);
+  const inFlight = useRef(false);
+  const backgroundUpload = useRef<HTMLInputElement>(null);
+  const [originalDraft, setOriginalDraft] = useState(() => JSON.stringify(draft));
+  const [composerDraft, setComposerDraft] = useState(draft);
+  const changes = publishChanges(composerDraft, published, scope);
+  const copy = socialPublishCopy(composerDraft, published, scope, changes);
+  const [website, setWebsite] = useState(true);
+  const [includeGoogle, setIncludeGoogle] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [active, setActive] = useState('website');
+  const [expandedReview, setExpandedReview] = useState(false);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [canPublish, setCanPublish] = useState(false);
+  const [accountError, setAccountError] = useState('');
+  const [loading, setLoading] = useState(!demo);
+  const [outcomes, setOutcomes] = useState<Outcome[] | null>(null);
+  const [running, setRunning] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [presets, setPresets] = useState<SocialPreset[]>([]);
+  const [selectedPreset, setSelectedPreset] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [designNotice, setDesignNotice] = useState('');
+  const [customized, setCustomized] = useState<string[]>([]);
+  const [designs, setDesigns] = useState<Record<string, Design>>(() =>
+    defaultDesigns(draft, socialPublishCopy(draft, published, scope, publishChanges(draft, published, scope))),
+  );
+  const [fullPreview, setFullPreview] = useState(false);
+  const {
+    images: savedBackgrounds,
+    loading: loadingBackgrounds,
+    save: saveBackground,
+    remove: removeBackground,
+  } = useSavedBackgrounds(locationId, demo);
+
+  const eligible = (channel: Channel) =>
+    accounts.filter(
+      (account) =>
+        channel.platform === 'Facebook' ||
+        (account.instagramId &&
+          (channel.format !== 'story' || account.instagramType !== 'MEDIA_CREATOR')),
+    );
+  const chosen = channels.filter((channel) => selected.includes(channel.id));
+  const activeChannel = channels.find((channel) => channel.id === active);
+  const selectedCount = Number(website) + Number(includeGoogle) + selected.length;
+  const invalidSocial = chosen.some(
+    (channel) => !demo && !designs[channel.id].accountId,
+  );
+  const storageKey = `opensync-publish-destinations:${locationId}:${scope}`;
+  const composerDirty =
+    JSON.stringify(composerDraft) !== originalDraft || customized.length > 0;
+
+  useEffect(() => setPresets(readSocialPresets(locationId)), [locationId]);
+  useEffect(() => {
+    try {
+      const remembered = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (!remembered) return;
+      setWebsite(remembered.website !== false);
+      setIncludeGoogle(Boolean(remembered.google && google));
+      setSelected(
+        Array.isArray(remembered.social)
+          ? remembered.social.filter((id: string) => channels.some((item) => item.id === id))
+          : [],
+      );
+    } catch {
+      // Ignore old or invalid preference data.
+    }
+  }, [storageKey, google]);
+  useEffect(() => {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({ website, google: includeGoogle, social: selected }),
+    );
+  }, [storageKey, website, includeGoogle, selected]);
+  useEffect(() => {
+    const dialog = section.current?.closest('dialog');
+    if (dialog) dialog.dataset.unsaved = String(composerDirty && !outcomes);
+    return () => {
+      if (dialog) delete dialog.dataset.unsaved;
+    };
+  }, [composerDirty, outcomes]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (composerDirty && !outcomes) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [composerDirty, outcomes]);
+  useEffect(() => {
+    setDesigns((current) =>
+      Object.fromEntries(
+        Object.entries(current).map(([id, design]) => [
+          id,
+          customized.includes(id)
+            ? design
+            : { ...design, title: copy.title, message: copy.message },
+        ]),
+      ),
+    );
+  }, [copy.title, copy.message, customized]);
+  useEffect(() => {
+    if (demo) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    api(`/api/social/accounts?id=${locationId}`)
+      .then((data) => {
+        if (!cancelled) {
+          setAccounts(data.accounts);
+          setCanPublish(data.canPublish);
+        }
+      })
+      .catch((reason) => {
+        if (!cancelled) setAccountError(reason.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demo, locationId]);
+
+  const changeDraft = (next: Schedule) => {
+    setComposerDraft(next);
+    onDraftChange?.(next);
+  };
+  const update = (id: string, patch: Partial<Design>, markCustomized = true) => {
+    setDesigns((value) => ({ ...value, [id]: { ...value[id], ...patch } }));
+    if (markCustomized) setCustomized((value) => (value.includes(id) ? value : [...value, id]));
+  };
+  const toggleSocial = (channel: Channel, checked: boolean) => {
+    setSelected((value) =>
+      checked ? [...new Set([...value, channel.id])] : value.filter((id) => id !== channel.id),
+    );
+    if (checked) setActive(channel.id);
+    else if (active === channel.id) setActive(website ? 'website' : includeGoogle ? 'google' : '');
+  };
+  const resetDesign = (id: string) => {
+    setDesigns((value) => ({ ...value, [id]: defaultDesigns(composerDraft, copy)[id] }));
+    setCustomized((value) => value.filter((item) => item !== id));
+    setSelectedPreset('');
+  };
+
+  async function uploadBackground(id: string, asset?: File) {
+    if (!asset || !paid || uploading) return;
+    if (savedBackgrounds.length >= 5) {
+      setDesignNotice('Background limit reached. Delete one before uploading another.');
+      return;
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(asset.type) || asset.size > 10 * 1024 * 1024) {
+      setDesignNotice('Choose a JPG, PNG or WebP image up to 10 MB.');
+      return;
+    }
+    setUploading(true);
+    const url = URL.createObjectURL(asset);
+    try {
+      const image = new window.Image();
+      image.src = url;
+      await image.decode();
+      const scale = Math.min(1, 1920 / Math.max(image.width, image.height));
+      const resized = document.createElement('canvas');
+      resized.width = Math.max(1, Math.round(image.width * scale));
+      resized.height = Math.max(1, Math.round(image.height * scale));
+      const context = resized.getContext('2d');
+      if (!context) throw new Error();
+      context.fillStyle = '#faf5eb';
+      context.fillRect(0, 0, resized.width, resized.height);
+      context.drawImage(image, 0, 0, resized.width, resized.height);
+      const data = resized.toDataURL('image/jpeg', 0.8);
+      await saveBackground(data);
+      update(id, { background: 'custom', customImage: data });
+      setDesignNotice('Custom background saved to this profile.');
+    } catch (reason) {
+      setDesignNotice(reason instanceof Error && reason.message ? reason.message : 'Could not read this image.');
+    } finally {
+      URL.revokeObjectURL(url);
+      setUploading(false);
+    }
+  }
+
+  async function runPublishing(only?: string[]) {
+    if (inFlight.current || readonly) return;
+    const destinations = [
+      ...(website ? [{ id: 'website', label: 'Website widgets' }] : []),
+      ...(includeGoogle ? [{ id: 'google', label: 'Google Business Profile' }] : []),
+      ...chosen.map((channel) => ({ id: channel.id, label: `${channel.platform} ${channel.format}` })),
+    ].filter((item) => !only || only.includes(item.id));
+    if (!destinations.length) return;
+    inFlight.current = true;
+    setRunning(true);
+    onBusy(true);
+    setOutcomes((current) => {
+      const retained = current?.filter((item) => !destinations.some((next) => next.id === item.id)) || [];
+      return [...retained, ...destinations.map((item) => ({ ...item, state: 'waiting' as const, detail: '' }))];
+    });
+    const mark = (id: string, state: Outcome['state'], detail: string) =>
+      setOutcomes((value) => value!.map((item) => (item.id === id ? { ...item, state, detail } : item)));
+    try {
+      const publishingCore = destinations.some((item) => item.id === 'website' || item.id === 'google');
+      if (publishingCore) {
+        if (website && destinations.some((item) => item.id === 'website')) mark('website', 'working', 'Applying update…');
+        if (includeGoogle && destinations.some((item) => item.id === 'google')) mark('google', 'working', 'Queueing update…');
+        try {
+          await onPublish(includeGoogle && destinations.some((item) => item.id === 'google'), composerDraft);
+          if (destinations.some((item) => item.id === 'website')) mark('website', 'done', demo ? 'Demo preview updated' : 'Published');
+          if (destinations.some((item) => item.id === 'google')) mark('google', 'done', demo ? 'Simulated successfully' : 'Queued · follow progress in Activity');
+        } catch (reason) {
+          const detail = reason instanceof Error ? reason.message : 'Publishing failed.';
+          if (destinations.some((item) => item.id === 'website')) mark('website', 'error', detail);
+          if (destinations.some((item) => item.id === 'google')) mark('google', 'error', detail);
+        }
+      }
+      for (const channel of chosen.filter((item) => destinations.some((next) => next.id === item.id))) {
+        mark(channel.id, 'working', 'Publishing…');
+        try {
+          if (demo) {
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            mark(channel.id, 'done', 'Simulated successfully · nothing posted');
+            continue;
+          }
+          const design = designs[channel.id];
+          const canvas = document.createElement('canvas');
+          await drawArtwork(canvas, design, channel, composerDraft);
+          let publication = (await api('/api/social/publish', {
+            id: locationId,
+            requestId: crypto.randomUUID(),
+            accountId: design.accountId,
+            platform: channel.platform,
+            format: channel.format,
+            caption: channel.format === 'story' ? '' : design.caption,
+            image: canvas.toDataURL('image/png'),
+          })).publication;
+          for (let poll = 0; poll < 5 && ['ready', 'preparing', 'checking', 'publishing'].includes(publication.status); poll++) {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            publication = (await api('/api/social/publish', { op: 'continue', id: locationId, publicationId: publication.id })).publication;
+          }
+          if (publication.status !== 'published') throw new Error(publication.error || 'Not confirmed yet. Check Activity before publishing again.');
+          mark(channel.id, 'done', 'Published');
+        } catch (reason) {
+          mark(channel.id, 'error', reason instanceof Error ? reason.message : 'Publishing failed.');
+        }
+      }
+    } finally {
+      setRunning(false);
+      onBusy(false);
+      inFlight.current = false;
+    }
+  }
+
+  async function saveDraft() {
+    if (savingDraft || readonly) return;
+    setSavingDraft(true);
+    try {
+      await onSaveDraft(composerDraft);
+      setOriginalDraft(JSON.stringify(composerDraft));
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  const changedAnnouncement =
+    composerDraft.announcements.find((item) => {
+      const previous = published?.announcements.find((candidate) => candidate.id === item.id);
+      return JSON.stringify(previous) !== JSON.stringify(item);
+    }) || composerDraft.announcements.at(-1);
+
+  const renderReviewEditor = () => {
+    if (scope === 'announcements' && changedAnnouncement) {
+      const replace = (patch: Partial<typeof changedAnnouncement>) =>
+        changeDraft({
+          ...composerDraft,
+          announcements: composerDraft.announcements.map((item) =>
+            item.id === changedAnnouncement.id ? { ...item, ...patch } : item,
+          ),
+        });
+      return (
+        <div className="composer-announcement-editor">
+          <label>Title<input maxLength={100} value={changedAnnouncement.title} onChange={(event) => replace({ title: event.target.value })} /></label>
+          <label>Message<textarea rows={3} maxLength={500} value={changedAnnouncement.message} onChange={(event) => replace({ message: event.target.value })} /></label>
+          <label className="composer-inline-check"><input type="checkbox" checked={changedAnnouncement.enabled} onChange={(event) => replace({ enabled: event.target.checked })} /> Show on website</label>
+        </div>
+      );
+    }
+    if (scope === 'hours') {
+      return (
+        <div className="composer-hours-editor">
+          {days.map((day, index) => (
+            <div className="composer-hours-row" key={day}>
+              <label className="composer-day-toggle"><input type="checkbox" checked={composerDraft.weekly[index].length > 0} onChange={(event) => changeDraft({ ...composerDraft, weekly: composerDraft.weekly.map((value, dayIndex) => dayIndex === index ? (event.target.checked ? [{ open: '09:00', close: '17:00' }] : []) : value) })} /><strong>{day}</strong></label>
+              {composerDraft.weekly[index].length ? <Periods value={composerDraft.weekly[index]} onChange={(periods) => changeDraft({ ...composerDraft, weekly: composerDraft.weekly.map((value, dayIndex) => dayIndex === index ? periods : value) })} /> : <span className="closed-label">Closed</span>}
+            </div>
+          ))}
+        </div>
+      );
+    }
+    if (scope === 'special') {
+      return (
+        <div className="composer-special-editor">
+          {composerDraft.exceptions.map((exception) => (
+            <div className="composer-special-row" key={exception.id}>
+              <input aria-label="Special hours label" value={exception.label} onChange={(event) => changeDraft({ ...composerDraft, exceptions: composerDraft.exceptions.map((item) => item.id === exception.id ? { ...item, label: event.target.value } : item) })} />
+              <div className="composer-date-row"><input aria-label="Start date" type="date" value={exception.start} onChange={(event) => changeDraft({ ...composerDraft, exceptions: composerDraft.exceptions.map((item) => item.id === exception.id ? { ...item, start: event.target.value } : item) })} /><span>to</span><input aria-label="End date" type="date" value={exception.end} onChange={(event) => changeDraft({ ...composerDraft, exceptions: composerDraft.exceptions.map((item) => item.id === exception.id ? { ...item, end: event.target.value } : item) })} /></div>
+              <Periods value={exception.intervals} onChange={(intervals) => changeDraft({ ...composerDraft, exceptions: composerDraft.exceptions.map((item) => item.id === exception.id ? { ...item, intervals } : item) })} />
+            </div>
+          ))}
+        </div>
+      );
+    }
+    return (
+      <div className="composer-change-list">
+        {changes.map((row, index) => <div key={`${row.label}-${index}`}><strong>{row.label}</strong><span>{row.after || 'Removed'}</span></div>)}
+      </div>
+    );
+  };
+
+  const destinationCard = (
+    id: string,
+    label: string,
+    description: string,
+    checked: boolean,
+    disabled: boolean,
+    icon: React.ReactNode,
+    tone: string,
+    onChange: (checked: boolean) => void,
+  ) => (
+    <div className={`composer-destination ${checked ? 'is-selected' : ''} ${disabled ? 'is-disabled' : ''}`} key={id}>
+      <label>
+        <input type="checkbox" checked={checked} disabled={disabled || readonly} onChange={(event) => onChange(event.target.checked)} />
+        <span className={`composer-destination-icon ${tone}`}>{icon}</span>
+        <span className="composer-destination-copy"><strong>{label}</strong><small>{description}</small></span>
+      </label>
+      {checked && <button type="button" className="composer-open-preview" aria-label={`Preview ${label}`} aria-expanded={active === id} onClick={() => setActive(id)}><ChevronDown size={17} /></button>}
+    </div>
+  );
+
+  const renderSocialEditor = (channel: Channel) => {
+    const design = designs[channel.id];
+    return (
+      <div className="composer-social-editor">
+        <div className="composer-artwork-wrap">
+          <Artwork design={design} channel={channel} schedule={composerDraft} />
+          <button type="button" className="composer-full-preview" onClick={() => setFullPreview(true)}><Maximize2 size={15} /> Full-size preview</button>
+        </div>
+        <div className="wizard-controls">
+          <div className="composer-control-heading"><div><strong>{channel.platform} {channel.format}</strong><small>{customized.includes(channel.id) ? 'Customized for this destination' : 'Using the automatic version'}</small></div><Button type="button" variant="ghost" size="sm" onClick={() => resetDesign(channel.id)}><RotateCcw size={14} /> Reset</Button></div>
+          {presets.length > 0 && <label>Design<select value={selectedPreset} onChange={(event) => { const preset = presets.find((item) => item.id === event.target.value); setSelectedPreset(event.target.value); if (preset) update(channel.id, socialStyle(preset.style)); }}><option value="">Current style</option>{presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select></label>}
+          {!demo && <label>Publish to<select value={design.accountId} onChange={(event) => update(channel.id, { accountId: event.target.value }, false)}><option value="">Select account</option>{eligible(channel).map((account) => <option key={account.id} value={account.id}>{channel.platform === 'Instagram' ? account.instagramName || account.name : account.name}</option>)}</select></label>}
+          <label>Title<input maxLength={100} value={design.title} onChange={(event) => update(channel.id, { title: event.target.value })} /></label>
+          <label>Message<textarea rows={3} maxLength={1500} value={design.message} onChange={(event) => update(channel.id, { message: event.target.value })} /></label>
+          {channel.format === 'post' && <label>Caption<textarea rows={2} maxLength={2200} value={design.caption} onChange={(event) => update(channel.id, { caption: event.target.value })} /></label>}
+          <details className="composer-design-details">
+            <summary>Change design</summary>
+            <fieldset className="wizard-social-toggles"><legend>Header</legend><label><input type="checkbox" checked={design.showBusinessName !== false} onChange={(event) => update(channel.id, { showBusinessName: event.target.checked })} /> Business name</label><label><input type="checkbox" checked={design.showHeaderText === true} onChange={(event) => update(channel.id, { showHeaderText: event.target.checked })} /> Extra text</label><label><input type="checkbox" checked={design.showBusinessLogo === true} disabled={!composerDraft.logo && !composerDraft.monogram} onChange={(event) => update(channel.id, { showBusinessLogo: event.target.checked })} /> Logo</label></fieldset>
+            {design.showHeaderText && <label>Header text<input maxLength={98} value={design.headerText || ''} onChange={(event) => update(channel.id, { headerText: event.target.value })} /></label>}
+            <div className="wizard-style-row"><label>Base style<select value={design.theme} onChange={(event) => update(channel.id, { theme: event.target.value as SocialStyle['theme'] })}><option value="cream">Cream</option><option value="dark">Dark</option><option value="accent">Brand colour</option></select></label><label>Brand colour<input type="color" value={design.accent} onChange={(event) => update(channel.id, { accent: event.target.value })} /></label><label>Font colour<input type="color" value={design.fontColour || socialPalette(design).ink} onChange={(event) => update(channel.id, { fontColour: event.target.value })} /></label></div>
+            <fieldset className="social-background-picker wizard-background-picker"><legend>Background image</legend><div className="social-background-options"><button type="button" aria-pressed={!design.background} onClick={() => update(channel.id, { background: undefined })}><span className="social-background-thumb" style={{ background: '#faf5eb' }} />None</button>{socialBackgrounds.map((background) => <button type="button" key={background} aria-pressed={design.background === background} onClick={() => update(channel.id, { background })}><span className="social-background-thumb" style={{ backgroundImage: `url(/social-backgrounds/${background}.svg)` }} />{background.charAt(0).toUpperCase() + background.slice(1)}</button>)}<SavedBackgroundOptions images={savedBackgrounds} selected={design.background === 'custom' ? design.customImage : undefined} disabled={readonly} onSelect={(image) => update(channel.id, { background: 'custom', customImage: image })} onDelete={async (image) => { await removeBackground(image.id); if (design.customImage === image.image) update(channel.id, { background: undefined, customImage: undefined }); }} /><button type="button" className="social-background-upload" disabled={!paid || readonly || uploading || loadingBackgrounds || savedBackgrounds.length >= 5} onClick={() => backgroundUpload.current?.click()}><span className="social-background-thumb"><Upload size={22} /></span><span className="social-background-upload-name">{!paid && <ProBadge />} Upload</span></button></div><input ref={backgroundUpload} hidden aria-label="Upload your own image" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { void uploadBackground(channel.id, event.target.files?.[0]); event.target.value = ''; }} />{designNotice && <p role="status">{designNotice}</p>}</fieldset>
+          </details>
+        </div>
+        {fullPreview && <div className="composer-preview-overlay" role="dialog" aria-modal="true" aria-label={`${channel.platform} full-size preview`} onClick={() => setFullPreview(false)}><button type="button" onClick={() => setFullPreview(false)}>Close preview</button><Artwork design={design} channel={channel} schedule={composerDraft} /></div>}
+      </div>
+    );
+  };
+
+  if (outcomes) {
+    const failed = outcomes.filter((item) => item.state === 'error');
+    return (
+      <section ref={section} className="publish-wizard publish-results" aria-live="polite">
+        <span className="wizard-eyebrow">{composerDraft.name}</span>
+        <h2>{running ? 'Publishing your update…' : failed.length ? 'Some destinations need attention' : demo ? 'Demo update complete' : 'Published everywhere'}</h2>
+        <p className="muted">{running ? 'You can follow each destination below.' : failed.length ? 'Successful destinations will not be duplicated when you retry.' : 'Your selected destinations have been updated.'}</p>
+        <div className="wizard-outcomes">{outcomes.map((item) => <div className={`wizard-outcome ${item.state}`} key={item.id}>{item.state === 'working' ? <Loader2 className="wizard-spinner" /> : item.state === 'done' ? <Check className="wizard-check" /> : item.state === 'error' ? <AlertCircle /> : <span className="wizard-waiting" />}<span><strong>{item.label}</strong><small>{item.detail || 'Waiting'}</small></span></div>)}</div>
+        <div className="modal-actions">{failed.length > 0 && <Button variant="outline" disabled={running} onClick={() => void runPublishing(failed.map((item) => item.id))}>Retry failed destinations</Button>}<Button disabled={running} onClick={onClose}>Done</Button></div>
+      </section>
+    );
+  }
+
+  return (
+    <section ref={section} className="publish-wizard publish-composer" aria-label={`Publish ${scopeLabels[scope]}`}>
+      <header className="composer-header"><div><span className="wizard-eyebrow">{composerDraft.name}</span><h2>Publish {scopeLabels[scope]}</h2><p>Review once, choose destinations, and customize only where you need to.</p></div>{demo && <span className="composer-demo-badge">Demo · nothing posts externally</span>}</header>
+      {error && <div role="alert" className="form-error publish-error">{error}{onResetWidget && <Button variant="outline" onClick={onResetWidget}>Reset to Free defaults</Button>}</div>}
+      <div className="composer-layout">
+        <div className="composer-left">
+          <section className="composer-review" aria-labelledby="composer-review-title">
+            <button type="button" className="composer-section-heading" onClick={() => setExpandedReview((value) => !value)} aria-expanded={expandedReview}><span className="composer-section-icon">{scope === 'announcements' ? <Megaphone size={18} /> : scope === 'special' ? <CalendarDays size={18} /> : <Clock size={18} />}</span><span><strong id="composer-review-title">Review changes</strong><small>{changes.length ? `${changes.length} ${changes.length === 1 ? 'change' : 'changes'} ready` : 'No unpublished changes'}</small></span><ChevronDown size={18} /></button>
+            {!expandedReview && changes.length > 0 && <div className="composer-review-summary">{changes.slice(0, 2).map((row, index) => <span key={`${row.label}-${index}`}><strong>{row.label}</strong>{row.after || 'Removed'}</span>)}{changes.length > 2 && <span>+{changes.length - 2} more</span>}</div>}
+            {expandedReview && renderReviewEditor()}
+          </section>
+          <section className="composer-destinations" aria-labelledby="composer-destinations-title"><div className="composer-list-heading"><div><h3 id="composer-destinations-title">Destinations</h3><p>Select where this update should go.</p></div><span>{selectedCount} selected</span></div>
+            {destinationCard('website', 'Website widgets', scope === 'announcements' ? 'Announcement banner and live preview' : 'Your public OpenSync widgets', website, false, <Globe size={20} />, 'website', (checked) => { setWebsite(checked); if (!checked) setIncludeGoogle(false); if (checked) setActive('website'); })}
+            {['hours', 'special', 'all'].includes(scope) && destinationCard('google', 'Google Business Profile', google ? `Connected${googleLocationId ? ` · ${googleLocationId}` : ''}` : demo ? 'Available for preview in demo' : 'Connect an eligible profile first', includeGoogle, !google && !demo, <span className="composer-google-g">G</span>, 'google', (checked) => { setIncludeGoogle(checked); if (checked) { setWebsite(true); setActive('google'); } })}
+            {channels.map((channel) => destinationCard(channel.id, `${channel.platform} ${channel.format}`, demo ? 'Preview and simulated publishing' : loading ? 'Checking connected accounts…' : canPublish && eligible(channel).length ? 'Connected · optional customization' : 'Connect an eligible account in Social posts', selected.includes(channel.id), !demo && (!canPublish || !eligible(channel).length), channel.platform === 'Instagram' ? <Instagram size={20} /> : <Facebook size={20} />, channel.platform.toLowerCase(), (checked) => toggleSocial(channel, checked)))}
+            {accountError && <p className="composer-account-error" role="alert">{accountError}</p>}
+          </section>
+        </div>
+        <aside className="composer-preview" aria-label="Destination preview">
+          {activeChannel && selected.includes(activeChannel.id) ? renderSocialEditor(activeChannel) : <div className="composer-core-preview"><span className={`composer-destination-icon ${active === 'google' ? 'google' : 'website'}`}>{active === 'google' ? <span className="composer-google-g">G</span> : <Globe size={22} />}</span><div><h3>{active === 'google' ? 'Google Business Profile' : 'Website widgets'}</h3><p>{active === 'google' ? 'Regular and special hours will be sent to your connected listing.' : 'This is the shared published version used by your website widgets.'}</p></div><div className="composer-change-list">{changes.length ? changes.map((row, index) => <div key={`${row.label}-${index}`}><strong>{row.label}</strong><span>{row.after || 'Removed'}</span></div>) : <p className="notice subtle">No unpublished changes on this page.</p>}</div></div>}
+        </aside>
+      </div>
+      <footer className="composer-footer"><Button variant="ghost" onClick={onClose}>Keep editing</Button><div><Button variant="outline" disabled={readonly || savingDraft} onClick={() => void saveDraft()}>{savingDraft ? 'Saving…' : 'Save draft'}</Button><Button disabled={readonly || running || selectedCount === 0 || invalidSocial || changes.length === 0} onClick={() => void runPublishing()}>{selectedCount === 1 && website ? 'Publish to website' : `Publish to ${selectedCount} destinations`} <ArrowRight size={16} /></Button></div></footer>
     </section>
   );
 }

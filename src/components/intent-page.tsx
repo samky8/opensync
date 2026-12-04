@@ -33,6 +33,7 @@ const related = [
   ['/holiday-hours', 'Holiday hours'],
   ['/for-restaurants', 'For restaurants'], ['/for-food-trucks', 'For food trucks'],
   ['/for-web-developers', 'For web developers'], ['/google-business-profile-sync', 'Google hours sync'],
+  ['/for-agencies', 'For agencies'],
   ['/free-holiday-hours-generator', 'Holiday graphic generator'],
 ];
 

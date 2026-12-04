@@ -1,8 +1,9 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { checkBusinessHours, parseWebsiteHours } from '@/lib/hours-checker';
 
 afterEach(() => {
   delete process.env.GOOGLE_PLACES_API_KEY;
+  vi.unstubAllGlobals();
 });
 
 it('extracts structured business hours and the business name', () => {
@@ -51,4 +52,76 @@ it('refuses to fetch private network addresses', async () => {
 
   expect(website?.status).toBe('Unavailable');
   expect(website?.detail).toContain('Private network');
+});
+
+it('reads live hours and temporary closure status from Google Business Profile', async () => {
+  process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        places: [
+          {
+            displayName: { text: 'Juniper & Oak' },
+            businessStatus: 'CLOSED_TEMPORARILY',
+            currentOpeningHours: {
+              openNow: false,
+              weekdayDescriptions: ['Monday: 8:00 AM–5:00 PM'],
+            },
+            utcOffsetMinutes: -300,
+          },
+        ],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+
+  const result = await checkBusinessHours('Juniper & Oak Toronto');
+  const google = result.findings.find((finding) => finding.source === 'google');
+  const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+
+  expect(result.name).toBe('Juniper & Oak');
+  expect(result.schedule.source).toBe('Google Business Profile');
+  expect(result.schedule.temporarilyClosed).toBe(true);
+  expect(result.schedule.openNow).toBe(false);
+  expect(google?.status).toBe('Temporarily closed');
+  expect(request.headers).toMatchObject({
+    'x-goog-api-key': 'test-key',
+  });
+  expect((request.headers as Record<string, string>)['x-goog-fieldmask']).toContain(
+    'places.businessStatus',
+  );
+});
+
+it('treats all-week midnight-to-midnight Google hours as temporarily closed', async () => {
+  process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          places: [
+            {
+              displayName: { text: 'Closed Cafe' },
+              businessStatus: 'OPERATIONAL',
+              regularOpeningHours: {
+                weekdayDescriptions: ['Mon, Tue, Wed, Thu, Fri, Sat, Sun: 00:00–00:00'],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    ),
+  );
+
+  const result = await checkBusinessHours('Closed Cafe Toronto');
+
+  expect(result.schedule.temporarilyClosed).toBe(true);
+  expect(result.schedule.openNow).toBe(false);
+  expect(result.findings[0]).toMatchObject({
+    source: 'google',
+    status: 'Temporarily closed',
+    tone: 'warn',
+  });
 });

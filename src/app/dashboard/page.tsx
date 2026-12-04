@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { Dashboard } from '@/components/dashboard';
 import { authConfigured, supabase } from '@/lib/supabase';
 import { dashboardData } from '@/lib/server';
+import { isOpenSyncAdmin } from '@/lib/admin-access';
 export const dynamic = 'force-dynamic';
 export default async function Page() {
   if (!authConfigured()) redirect('/login');
@@ -18,6 +19,7 @@ export default async function Page() {
       initialBilling={data.accountBilling}
       initiallyOwnsWorkspace={data.ownsWorkspace}
       email={data.email}
+      showAdmin={isOpenSyncAdmin(user)}
       now={new Date().toISOString()}
     />
   );

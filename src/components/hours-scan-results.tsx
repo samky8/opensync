@@ -69,7 +69,9 @@ export function HoursScanResults({ result }: { result: BusinessHoursCheck }) {
 
   const next = result.findings[revealed];
   const statusText =
-    result.schedule.openNow === true
+    result.schedule.temporarilyClosed
+      ? 'Temporarily closed'
+      : result.schedule.openNow === true
       ? 'Open now'
       : result.schedule.openNow === false
         ? 'Closed now'

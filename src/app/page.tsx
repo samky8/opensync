@@ -186,16 +186,15 @@ export default async function Home() {
           </div>
           <form action="/hours-checker#results" method="get">
             <label className="sr-only" htmlFor="home-checker-business">
-              Business website URL
+              Business name, website, or Google Maps URL
             </label>
             <Search size={17} aria-hidden="true" />
             <input
               id="home-checker-business"
               name="business"
               type="text"
-              inputMode="url"
-              autoComplete="url"
-              placeholder="yourbusiness.com"
+              autoComplete="organization"
+              placeholder="Business name, website, or Google Maps URL"
               required
             />
             <Button type="submit">
@@ -344,6 +343,14 @@ export default async function Home() {
               </div>
             ))}
           </div>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <p>Agency plans have custom pricing based on the number of locations you serve.</p>
+            <Button variant="outline" asChild>
+              <Link href="/for-agencies">
+                Explore agency pricing <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </Button>
+          </div>
         </section>
         <section className="marketing-section marketing-faq">
           <span className="eyebrow">GOOD QUESTIONS</span>
@@ -427,6 +434,7 @@ export default async function Home() {
               <Link href="/for-restaurants">Restaurants</Link>
               <Link href="/for-food-trucks">Food trucks</Link>
               <Link href="/for-web-developers">Web developers</Link>
+              <Link href="/for-agencies">Agencies</Link>
             </div>
             <div className="footer-nav-group">
               <h2>Resources</h2>
