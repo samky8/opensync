@@ -8963,6 +8963,23 @@ fieldset.social-control-group {
   margin-top: auto;
 }
 
+.integration-grid .google-connection-actions {
+  gap: 8px;
+}
+
+.google-selection {
+  padding: 12px;
+  border: 1px solid #e6e1f4;
+  border-radius: 10px;
+}
+
+.google-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
 .integration-grid .connection-card-actions .btn {
   min-height: 40px;
   margin: 0;
@@ -8977,6 +8994,17 @@ fieldset.social-control-group {
   border-color: #6540df;
   background: linear-gradient(180deg, #7047e9, #5324d2);
   color: #fff;
+}
+
+.integration-grid .google-connection-actions .btn-outline {
+  width: auto;
+  padding-inline: 10px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.integration-grid .google-connection-actions .btn-outline:not(:disabled):hover {
+  background: #f5f1ff;
 }
 
 .connection-manage-link {

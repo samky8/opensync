@@ -68,6 +68,8 @@ import { SocialConnections, type SocialConnectionStatus } from './social-connect
 import { LogoUpload } from './logo-upload';
 import { PublishWizard } from './publish-wizard';
 import { TodayUpdate } from './today-update';
+import { GoogleHoursPreview } from './google-hours-preview';
+import type { GoogleListing } from '@/lib/google-listing';
 import {
   publishChanges,
   scopedSchedule,
@@ -246,14 +248,6 @@ async function request(path: string, body: unknown) {
   if (!response.ok) throw new Error(result.error || 'Could not complete request');
   return result;
 }
-function googleClock(time?: { hours?: number; minutes?: number }) {
-  return [time?.hours ?? 0, time?.minutes ?? 0]
-    .map((part) => String(part).padStart(2, '0'))
-    .join(':');
-}
-function googleDate({ year, month, day }: { year: number; month: number; day: number }) {
-  return [year, month, day].map((part) => String(part).padStart(2, '0')).join('-');
-}
 function Modal({
   children,
   onClose,
@@ -420,34 +414,14 @@ export function Dashboard({
     [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop'),
     [origin, setOrigin] = useState(''),
     [googleDiscoveryLocation, setGoogleDiscoveryLocation] = useState(''),
-    [googleLocations, setGoogleLocations] = useState<
-      {
-        name: string;
-        title: string;
-        storeCode?: string;
-        storefrontAddress?: { addressLines?: string[]; locality?: string };
-        regularHours?: {
-          periods?: {
-            openDay: string;
-            openTime: { hours?: number; minutes?: number };
-            closeDay: string;
-            closeTime: { hours?: number; minutes?: number };
-          }[];
-        };
-        specialHours?: {
-          specialHourPeriods?: {
-            startDate: { year: number; month: number; day: number };
-            endDate?: { year: number; month: number; day: number };
-            closed?: boolean;
-            openTime?: { hours?: number; minutes?: number };
-            closeTime?: { hours?: number; minutes?: number };
-          }[];
-        };
-      }[]
-    >([]),
-    [googleHoursPreview, setGoogleHoursPreview] = useState<{
+    [googleLocations, setGoogleLocations] = useState<GoogleListing[]>([]),
+    [googleListingVersion, setGoogleListingVersion] = useState(0),
+    [googleListingResult, setGoogleListingResult] = useState<{
       workspaceId: string;
-      listing: (typeof googleLocations)[number];
+      remoteId: string;
+      version: number;
+      listing?: GoogleListing;
+      error?: string;
     }>(),
     [remote, setRemote] = useState(''),
     [demoHistory, setDemoHistory] = useState([
@@ -1157,14 +1131,41 @@ Implementation requirements:
     });
   const quickDisabled = busy || readonly || (!demo && detail?.location.id !== selected);
   const currentConnection = detail?.location.id === selected ? detail?.connection : undefined;
-  const googleConnected = currentConnection?.status === 'connected' && !!currentConnection.remoteId;
-  const selectedGoogleLocation = googleLocations.find((location) => location.name === remote);
-  const previewedGoogleHours =
-    googleHoursPreview?.workspaceId === selected && googleHoursPreview?.listing.name === remote
-      ? googleHoursPreview.listing
-      : undefined;
+  const connectedGoogleId =
+    currentConnection?.status === 'connected' ? currentConnection.remoteId : null;
+  const googleConnected = Boolean(connectedGoogleId);
   const googleHours =
     !demo && detail?.googleConfigured === true && googleConnected && plan !== 'free';
+  const showGoogleListing = googleHours && (tab === 'integrations' || tab === 'schedule');
+  const googleListing =
+    googleListingResult?.workspaceId === selected &&
+    googleListingResult?.remoteId === connectedGoogleId
+      ? googleListingResult
+      : undefined;
+  const loadingGoogleListing = showGoogleListing && googleListing?.version !== googleListingVersion;
+  const googleListingError = loadingGoogleListing ? undefined : googleListing?.error;
+  useEffect(() => {
+    if (!showGoogleListing || !connectedGoogleId) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ id: selected, remoteId: connectedGoogleId });
+    const identity = {
+      workspaceId: selected,
+      remoteId: connectedGoogleId,
+      version: googleListingVersion,
+    };
+    fetch(`/api/google/locations?${query}`, { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load the Google listing.');
+        if (!controller.signal.aborted)
+          setGoogleListingResult({ ...identity, listing: data.listing });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          setGoogleListingResult({ ...identity, error: error.message });
+      });
+    return () => controller.abort();
+  }, [showGoogleListing, selected, connectedGoogleId, googleListingVersion]);
   const social = overviewSocial?.locationId === selected ? overviewSocial : undefined;
   const facebookAccounts = social?.accounts ?? [];
   const instagramAccounts = facebookAccounts.filter((account) => account.instagramId);
@@ -2241,13 +2242,23 @@ Implementation requirements:
                 </section>
               )}
               {tab === 'schedule' && (
-                <section className={styles.actionGrid} aria-label="Schedule options">
-                  {scheduleNavigation.map((item) => (
-                    <button key={item.id} onClick={() => switchTab(item.id)}>
-                      <item.icon size={20} /> {item.label}
-                    </button>
-                  ))}
-                </section>
+                <>
+                  <section className={styles.actionGrid} aria-label="Schedule options">
+                    {scheduleNavigation.map((item) => (
+                      <button key={item.id} onClick={() => switchTab(item.id)}>
+                        <item.icon size={20} /> {item.label}
+                      </button>
+                    ))}
+                  </section>
+                  {googleHours && (
+                    <GoogleHoursPreview
+                      listing={googleListing?.listing}
+                      error={googleListingError}
+                      today={status.date}
+                      onEdit={() => switchTab('hours')}
+                    />
+                  )}
+                </>
               )}
               {tab === 'hours' && (
                 <WeeklyEditor
@@ -3482,32 +3493,74 @@ Implementation requirements:
                       <div className="connection-detail-row">
                         <Info size={18} />
                         <span>
-                          <strong>
-                            {!detail?.googleConfigured
-                              ? 'Unavailable. '
-                              : googleConnected
-                                ? 'Connected. '
-                                : ''}
-                          </strong>
-                          {!detail?.googleConfigured
-                            ? 'Google connection is unavailable on this deployment.'
-                            : googleConnected
-                              ? `Google location ${currentConnection.remoteId!.replace('locations/', '')}. Select Google when you publish to send your hours.`
-                              : currentConnection?.status === 'select_location'
-                                ? 'Choose the Google listing you want to connect.'
-                                : 'Sign in with the Google account that manages this business.'}
+                          {!detail?.googleConfigured ? (
+                            'Google connection is unavailable on this deployment.'
+                          ) : connectedGoogleId ? (
+                            <>
+                              <strong>Connected:</strong>{' '}
+                              {googleListing?.listing?.title ||
+                                (loadingGoogleListing
+                                  ? 'Loading listing…'
+                                  : 'Google Business Profile')}{' '}
+                              ({connectedGoogleId.replace('locations/', '')})
+                            </>
+                          ) : currentConnection?.status === 'select_location' ? (
+                            'Choose the Google listing you want to connect.'
+                          ) : (
+                            'Sign in with the Google account that manages this business.'
+                          )}
                         </span>
                       </div>
-                      <div className="connection-card-actions">
+                      {googleListingError && (
+                        <p className="form-error" role="status">
+                          {googleListingError}
+                        </p>
+                      )}
+                      <div className="connection-card-actions google-connection-actions">
                         <Button
+                          variant={currentConnection ? 'outline' : 'default'}
                           disabled={
                             demo || readonly || plan === 'free' || busy || !detail?.googleConfigured
                           }
                           onClick={connect}
                         >
-                          {detail?.connection ? 'Reconnect Google' : 'Connect Google'}
-                          <ArrowRight size={16} />
+                          {currentConnection ? 'Reconnect Google' : 'Connect Google'}
+                          {!currentConnection && <ArrowRight size={16} />}
                         </Button>
+                        {googleConnected && (
+                          <Button
+                            variant="outline"
+                            disabled={!showGoogleListing || loadingGoogleListing}
+                            onClick={() => setGoogleListingVersion((version) => version + 1)}
+                          >
+                            <RefreshCw size={15} />{' '}
+                            {loadingGoogleListing ? 'Refreshing…' : 'Refresh'}
+                          </Button>
+                        )}
+                        {currentConnection &&
+                          currentConnection.status !== 'reconnect' &&
+                          !readonly && (
+                            <Button
+                              variant="outline"
+                              disabled={!detail?.googleConfigured || plan === 'free' || busy}
+                              aria-expanded={googleDiscoveryLocation === selected}
+                              onClick={() =>
+                                act(async () => {
+                                  const query = new URLSearchParams({ id: selected });
+                                  const response = await fetch(`/api/google/locations?${query}`, {
+                                    cache: 'no-store',
+                                  });
+                                  const data = await response.json();
+                                  if (!response.ok) throw new Error(data.error);
+                                  setGoogleDiscoveryLocation(selected);
+                                  setRemote(connectedGoogleId ?? '');
+                                  setGoogleLocations(data.locations);
+                                })
+                              }
+                            >
+                              {googleConnected ? 'Change location' : 'Choose location'}
+                            </Button>
+                          )}
                         {demo ? (
                           <button type="button" className="connection-manage-link" disabled>
                             Manage manually on Google <ExternalLink size={14} />
@@ -3524,49 +3577,24 @@ Implementation requirements:
                         )}
                       </div>
                       {currentConnection && !readonly && (
-                        <>
-                          <Button
-                            variant="outline"
-                            disabled={
-                              !detail?.googleConfigured ||
-                              plan === 'free' ||
-                              busy ||
-                              currentConnection.status === 'reconnect'
-                            }
-                            onClick={() =>
-                              act(async () => {
-                                const r = await fetch(`/api/google/locations?id=${selected}`, {
-                                  cache: 'no-store',
-                                });
-                                const data = await r.json();
-                                if (!r.ok) throw new Error(data.error);
-                                setGoogleDiscoveryLocation(selected);
-                                setRemote(currentConnection.remoteId ?? '');
-                                setGoogleLocations(data.locations);
-                                setGoogleHoursPreview(undefined);
-                              })
-                            }
-                          >
-                            {googleConnected ? 'Choose or compare location' : 'Choose location'}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            disabled={busy}
-                            onClick={() => {
-                              if (confirm('Disconnect Google and revoke this authorization?'))
-                                void act(async () => {
-                                  await request('/api/manage', { op: 'disconnect', id: selected });
-                                  setGoogleLocations([]);
-                                  setGoogleDiscoveryLocation('');
-                                  setRemote('');
-                                  await refresh();
-                                  notify('Google disconnected');
-                                });
-                            }}
-                          >
-                            Disconnect
-                          </Button>
-                        </>
+                        <Button
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            if (confirm('Disconnect Google and revoke this authorization?'))
+                              void act(async () => {
+                                await request('/api/manage', { op: 'disconnect', id: selected });
+                                setGoogleLocations([]);
+                                setGoogleDiscoveryLocation('');
+                                setRemote('');
+                                setGoogleListingResult(undefined);
+                                await refresh();
+                                notify('Google disconnected');
+                              });
+                          }}
+                        >
+                          Disconnect
+                        </Button>
                       )}
                       {googleDiscoveryLocation === selected && googleLocations.length === 0 && (
                         <p className="muted">
@@ -3594,102 +3622,36 @@ Implementation requirements:
                               ))}
                             </select>
                           </label>
-                          <Button
-                            disabled={plan === 'free' || !remote || busy}
-                            onClick={() =>
-                              act(async () => {
-                                await request('/api/google/locations', {
-                                  id: selected,
-                                  remoteId: remote,
-                                });
-                                await refresh();
-                                notify(
-                                  'Google location connected. Review hours before publishing.',
-                                );
-                              })
-                            }
-                          >
-                            Manage hours for this location
-                          </Button>
-                          {selectedGoogleLocation && (
-                            <details
-                              key={remote}
-                              onToggle={(event) => {
-                                if (!event.currentTarget.open || previewedGoogleHours) return;
-                                void act(async () => {
-                                  const params = new URLSearchParams({
+                          <div className="google-picker-actions">
+                            <Button
+                              size="sm"
+                              disabled={
+                                plan === 'free' || !remote || remote === connectedGoogleId || busy
+                              }
+                              onClick={() =>
+                                act(async () => {
+                                  await request('/api/google/locations', {
                                     id: selected,
                                     remoteId: remote,
                                   });
-                                  const response = await fetch(`/api/google/locations?${params}`, {
-                                    cache: 'no-store',
-                                  });
-                                  const result = await response.json();
-                                  if (!response.ok) throw new Error(result.error);
-                                  setGoogleHoursPreview({
-                                    workspaceId: selected,
-                                    listing: result.listing,
-                                  });
-                                });
-                              }}
+                                  await refresh();
+                                  setGoogleDiscoveryLocation('');
+                                  notify(
+                                    'Google location connected. Review hours before publishing.',
+                                  );
+                                })
+                              }
                             >
-                              <summary>View current Google hours</summary>
-                              {previewedGoogleHours ? (
-                                <>
-                                  <h4>Regular hours</h4>
-                                  {previewedGoogleHours.regularHours?.periods?.length ? (
-                                    <ul>
-                                      {previewedGoogleHours.regularHours.periods.map(
-                                        (period, index) => (
-                                          <li key={index}>
-                                            {period.openDay.toLowerCase()}{' '}
-                                            {googleClock(period.openTime)}–
-                                            {period.closeDay !== period.openDay &&
-                                              `${period.closeDay.toLowerCase()} `}
-                                            {googleClock(period.closeTime)}
-                                          </li>
-                                        ),
-                                      )}
-                                    </ul>
-                                  ) : (
-                                    <p>Google returned no regular hours for this listing.</p>
-                                  )}
-                                  <h4>Special hours</h4>
-                                  {previewedGoogleHours.specialHours?.specialHourPeriods?.length ? (
-                                    <ul>
-                                      {previewedGoogleHours.specialHours.specialHourPeriods.map(
-                                        (period, index) => (
-                                          <li key={index}>
-                                            {googleDate(period.startDate)} ·{' '}
-                                            {period.closed ? (
-                                              'Closed'
-                                            ) : (
-                                              <>
-                                                {googleClock(period.openTime)}–
-                                                {period.endDate &&
-                                                  googleDate(period.endDate) !==
-                                                    googleDate(period.startDate) &&
-                                                  `${googleDate(period.endDate)} `}
-                                                {googleClock(period.closeTime)}
-                                              </>
-                                            )}
-                                          </li>
-                                        ),
-                                      )}
-                                    </ul>
-                                  ) : (
-                                    <p>Google returned no special hours for this listing.</p>
-                                  )}
-                                </>
-                              ) : (
-                                <p>
-                                  {busy
-                                    ? 'Loading Google hours…'
-                                    : 'Close and reopen to load hours.'}
-                                </p>
-                              )}
-                            </details>
-                          )}
+                              Connect this location
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setGoogleDiscoveryLocation('')}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
                         </div>
                       )}
                     </section>

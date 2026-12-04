@@ -9,24 +9,17 @@ import {
 import { apiError, checkOrigin, locationAccess, planFor, rateLimit } from '@/lib/server';
 import { connections } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
-type Remote = {
-  name: string;
-  title: string;
-  storeCode?: string;
-  storefrontAddress?: { addressLines?: string[]; locality?: string };
-  regularHours?: unknown;
-  specialHours?: unknown;
-};
+import type { GoogleListing } from '@/lib/google-listing';
 const privateResponse = { headers: { 'Cache-Control': 'private, no-store' } };
 const readMask = 'name,title,storeCode,storefrontAddress';
 const remoteName = z.string().regex(googleLocationName, 'Invalid Google location');
 async function discovery(token: string) {
-  const locations = new Map<string, Remote>();
+  const locations = new Map<string, GoogleListing>();
   let page = '';
   do {
     const query = new URLSearchParams({ readMask, pageSize: '100' });
     if (page) query.set('pageToken', page);
-    const result: { locations?: Remote[]; nextPageToken?: string } = await googleFetch(
+    const result: { locations?: GoogleListing[]; nextPageToken?: string } = await googleFetch(
       `${businessInformationUrl}/accounts/-/locations?${query}`,
       token,
     );
@@ -42,13 +35,15 @@ export async function GET(req: Request) {
     const query = new URL(req.url).searchParams;
     const id = z.uuid().parse(query.get('id'));
     const remoteId = remoteName.nullable().parse(query.get('remoteId'));
-    const { location, user } = await locationAccess(id, true);
+    const { location, user } = await locationAccess(id, !remoteId);
     if ((await planFor(location.organizationId)) === 'free') throw new Error('Google requires Pro');
     await rateLimit(`google-locations:${user.id}`, 12);
-    const { token } = await googleAccess(id);
+    const { connection, token } = await googleAccess(id);
     if (remoteId) {
-      const listing: Remote = await googleFetch(
-        `${businessInformationUrl}/${remoteId}?readMask=name,regularHours,specialHours`,
+      if (connection.status !== 'connected' || connection.remoteId !== remoteId)
+        throw new Error('Google location changed. Refresh your connections and try again.');
+      const listing: GoogleListing = await googleFetch(
+        `${businessInformationUrl}/${remoteId}?readMask=${readMask},regularHours,specialHours`,
         token,
       );
       if (listing.name !== remoteId) throw new Error('Google location not found');
@@ -69,7 +64,7 @@ export async function POST(req: Request) {
     if ((await planFor(location.organizationId)) === 'free') throw new Error('Google requires Pro');
     await rateLimit(`google-locations:${user.id}`, 12);
     const { connection, token } = await googleAccess(id);
-    const selected: Remote = await googleFetch(
+    const selected: Pick<GoogleListing, 'name'> = await googleFetch(
       `${businessInformationUrl}/${remoteId}?readMask=name`,
       token,
     );

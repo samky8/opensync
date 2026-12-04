@@ -793,10 +793,14 @@ describe('real SQL application flows', () => {
           locations: [{ name: 'locations/456', title: 'Second location' }],
         }),
       )
+      .mockImplementationOnce(() => Response.json({ name: 'locations/456' }))
       .mockImplementationOnce(() =>
-        Response.json({ name: 'locations/456', regularHours: { periods: [] } }),
-      )
-      .mockImplementationOnce(() => Response.json({ name: 'locations/456' }));
+        Response.json({
+          name: 'locations/456',
+          title: 'Second location',
+          regularHours: { periods: [] },
+        }),
+      );
     vi.stubGlobal('fetch', googleTransport);
     try {
       const connect = await googleConnect(
@@ -864,16 +868,6 @@ describe('real SQL application flows', () => {
       expect(new URL(googleTransport.mock.calls[2][0]).searchParams.get('pageToken')).toBe(
         'page+2',
       );
-      const hours = await googleLocations(
-        new Request(`http://localhost:3000/api/google/locations?id=${id}&remoteId=locations%2F456`),
-      );
-      expect((await hours.json()).listing).toEqual({
-        name: 'locations/456',
-        regularHours: { periods: [] },
-      });
-      const hoursRequest = new URL(googleTransport.mock.calls[3][0]);
-      expect(hoursRequest.pathname).toBe('/v1/locations/456');
-      expect(hoursRequest.searchParams.get('readMask')).toBe('name,regularHours,specialHours');
       const selected = await selectGoogleLocation(
         new Request('http://localhost:3000/api/google/locations', {
           method: 'POST',
@@ -882,6 +876,24 @@ describe('real SQL application flows', () => {
         }),
       );
       expect(selected.status).toBe(200);
+      const unrelatedHours = await googleLocations(
+        new Request(`http://localhost:3000/api/google/locations?id=${id}&remoteId=locations%2F123`),
+      );
+      expect(unrelatedHours.status).toBe(400);
+      expect(googleTransport).toHaveBeenCalledTimes(4);
+      const hours = await googleLocations(
+        new Request(`http://localhost:3000/api/google/locations?id=${id}&remoteId=locations%2F456`),
+      );
+      expect((await hours.json()).listing).toEqual({
+        name: 'locations/456',
+        title: 'Second location',
+        regularHours: { periods: [] },
+      });
+      const hoursRequest = new URL(googleTransport.mock.calls[4][0]);
+      expect(hoursRequest.pathname).toBe('/v1/locations/456');
+      expect(hoursRequest.searchParams.get('readMask')).toBe(
+        'name,title,storeCode,storefrontAddress,regularHours,specialHours',
+      );
       expect(
         (await pg.query('select status, remote_id from connections where location_id=$1', [id]))
           .rows,
