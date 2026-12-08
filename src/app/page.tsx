@@ -29,7 +29,7 @@ import { pageMetadata } from '@/lib/seo';
 export const dynamic = 'force-dynamic';
 
 const description =
-  'Manage business hours, holiday closures and announcements from one dashboard. Display live opening hours on your website and share updates on social media.';
+  'Update your hours once and they are automatically updated across all platforms (Google, website, social media and more). Perfect for holiday hours and announcements.';
 
 export const metadata: Metadata = pageMetadata('/');
 
