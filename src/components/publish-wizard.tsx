@@ -13,17 +13,16 @@ import {
   ChevronDown,
   RotateCcw,
   Maximize2,
-  Clock,
-  CalendarDays,
-  Megaphone,
 } from 'lucide-react';
 import { Button } from './ui/button';
 import { ProBadge } from './ui/pro-badge';
 import { plainRichText } from './rich-text';
 import { SavedBackgroundOptions, useSavedBackgrounds } from './saved-backgrounds';
-import { days, type Schedule } from '@/lib/domain';
+import { days, getStatus, type Schedule, type WidgetType } from '@/lib/domain';
+import { demoSchedule } from '@/lib/demo';
 import { Periods } from './editors';
-import { publishChanges, scopeLabels, type PublishScope } from '@/lib/publish-scope';
+import { Widget } from './widget';
+import { publishChanges, scopedSchedule, scopeLabels, type PublishScope } from '@/lib/publish-scope';
 import {
   readSocialPresets,
   scaledSocialLogo,
@@ -1363,7 +1362,7 @@ export function PublishWizard({
     composerDraft.announcements.find((item) => {
       const previous = published?.announcements.find((candidate) => candidate.id === item.id);
       return JSON.stringify(previous) !== JSON.stringify(item);
-    }) || composerDraft.announcements.at(-1);
+    });
 
   const renderReviewEditor = () => {
     if (scope === 'announcements' && changedAnnouncement) {
@@ -1407,9 +1406,100 @@ export function PublishWizard({
         </div>
       );
     }
+    return null;
+  };
+
+  const renderCorePreview = () => {
+    const googlePreview = active === 'google';
+    const content = changes.filter(({ field }) => googlePreview
+      ? field === 'weekly' || field === 'exceptions'
+      : field !== 'widget');
+    const design = googlePreview ? [] : changes.filter(({ field }) => field === 'widget');
+    const editable = !readonly && (
+      scope === 'hours' || scope === 'special' || (scope === 'announcements' && changedAnnouncement)
+    );
+    const schedule = scopedSchedule(composerDraft, published, scope);
+    const previewTypes = new Set<WidgetType>();
+    if (!googlePreview) {
+      for (const row of changes) {
+        if (row.widgetType) previewTypes.add(row.widgetType);
+        else if (row.field === 'announcements') previewTypes.add('banner');
+        else if (row.field === 'widget') {
+          previewTypes.add('hours');
+          previewTypes.add('status');
+          previewTypes.add('banner');
+        } else {
+          previewTypes.add('hours');
+          previewTypes.add('status');
+        }
+      }
+    }
+    const labels = { banner: 'Banner', hours: 'Hours', status: 'Status' };
+    const now = new Date();
+    const previewAnnouncement = (scope === 'announcements' || scope === 'all') && changedAnnouncement?.enabled
+      ? changedAnnouncement
+      : undefined;
+    const activeBanner = previewTypes.has('banner') && (
+      previewAnnouncement || getStatus(schedule, now).announcement
+    );
+    const sampleBanner = !activeBanner && design.some((row) => !row.widgetType || row.widgetType === 'banner')
+      ? demoSchedule.announcements[0]
+      : undefined;
+
     return (
-      <div className="composer-change-list">
-        {changes.map((row, index) => <div key={`${row.label}-${index}`}><strong>{row.label}</strong><span>{row.after || 'Removed'}</span></div>)}
+      <div className="composer-core-preview">
+        <div className="composer-preview-heading">
+          <span className={`composer-destination-icon ${googlePreview ? 'google' : 'website'}`}>
+            {googlePreview ? <span className="composer-google-g">G</span> : <Globe size={22} />}
+          </span>
+          <div>
+            <h3>Review changes</h3>
+            <p>{googlePreview ? 'Google Business Profile' : 'Website widgets'}</p>
+          </div>
+          {editable && (
+            <Button variant="outline" size="sm" aria-expanded={expandedReview} onClick={() => setExpandedReview(!expandedReview)}>
+              {expandedReview ? 'Done editing' : 'Edit changes'}
+            </Button>
+          )}
+        </div>
+        {expandedReview && editable ? renderReviewEditor() : content.length > 0 && (
+          <div className="composer-change-list">
+            {content.map((row, index) => (
+              <div key={`${row.label}-${index}`}>
+                <strong>{row.label}</strong>
+                <span>{(row.field === 'announcements' ? plainRichText(row.after) : row.after) || 'Removed'}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {design.length > 0 && (
+          <details className="composer-design-changes">
+            <summary>Design changes ({design.length})</summary>
+            <ul aria-label="Design changes">
+              {design.map((row, index) => (
+                <li key={`${row.label}-${index}`}><strong>{row.label}</strong> {row.after || 'Removed'}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {content.length === 0 && design.length === 0 && <p>No unpublished changes for this destination.</p>}
+        {previewTypes.size > 0 && (
+          <section className="composer-widget-previews" aria-label="Widget preview">
+            <h4>Widget preview</h4>
+            {Array.from(previewTypes, (type) => (
+              <div className="composer-widget-preview" key={type}>
+                <h5>{type === 'banner' && sampleBanner && schedule.widgetVisibility?.banner !== false ? 'Sample banner' : labels[type]}</h5>
+                {schedule.widgetVisibility?.[type] === false ? (
+                  <p>Hidden after publishing.</p>
+                ) : type === 'banner' && !activeBanner && !sampleBanner ? (
+                  <p>No active banner to preview.</p>
+                ) : (
+                  <Widget schedule={schedule} type={type} now={now.toISOString()} previewAnnouncement={previewAnnouncement ?? sampleBanner} />
+                )}
+              </div>
+            ))}
+          </section>
+        )}
       </div>
     );
   };
@@ -1481,11 +1571,6 @@ export function PublishWizard({
       {error && <div role="alert" className="form-error publish-error">{error}{onResetWidget && <Button variant="outline" onClick={onResetWidget}>Reset to Free defaults</Button>}</div>}
       <div className="composer-layout">
         <div className="composer-left">
-          <section className="composer-review" aria-labelledby="composer-review-title">
-            <button type="button" className="composer-section-heading" onClick={() => setExpandedReview((value) => !value)} aria-expanded={expandedReview}><span className="composer-section-icon">{scope === 'announcements' ? <Megaphone size={18} /> : scope === 'special' ? <CalendarDays size={18} /> : <Clock size={18} />}</span><span><strong id="composer-review-title">Review changes</strong><small>{changes.length ? `${changes.length} ${changes.length === 1 ? 'change' : 'changes'} ready` : 'No unpublished changes'}</small></span><ChevronDown size={18} /></button>
-            {!expandedReview && changes.length > 0 && <div className="composer-review-summary">{changes.slice(0, 2).map((row, index) => <span key={`${row.label}-${index}`}><strong>{row.label}</strong>{row.after || 'Removed'}</span>)}{changes.length > 2 && <span>+{changes.length - 2} more</span>}</div>}
-            {expandedReview && renderReviewEditor()}
-          </section>
           <section className="composer-destinations" aria-labelledby="composer-destinations-title"><div className="composer-list-heading"><div><h3 id="composer-destinations-title">Destinations</h3><p>Select where this update should go.</p></div><span>{selectedCount} selected</span></div>
             {destinationCard('website', 'Website widgets', scope === 'announcements' ? 'Announcement banner and live preview' : 'Your public OpenSync widgets', website, false, <Globe size={20} />, 'website', (checked) => { setWebsite(checked); if (!checked) setIncludeGoogle(false); if (checked) setActive('website'); })}
             {['hours', 'special', 'all'].includes(scope) && destinationCard('google', 'Google Business Profile', google ? `Connected${googleLocationId ? ` · ${googleLocationId}` : ''}` : demo ? 'Available for preview in demo' : 'Connect an eligible profile first', includeGoogle, !google && !demo, <span className="composer-google-g">G</span>, 'google', (checked) => { setIncludeGoogle(checked); if (checked) { setWebsite(true); setActive('google'); } })}
@@ -1494,7 +1579,7 @@ export function PublishWizard({
           </section>
         </div>
         <aside className="composer-preview" aria-label="Destination preview">
-          {activeChannel && selected.includes(activeChannel.id) ? renderSocialEditor(activeChannel) : <div className="composer-core-preview"><span className={`composer-destination-icon ${active === 'google' ? 'google' : 'website'}`}>{active === 'google' ? <span className="composer-google-g">G</span> : <Globe size={22} />}</span><div><h3>{active === 'google' ? 'Google Business Profile' : 'Website widgets'}</h3><p>{active === 'google' ? 'Regular and special hours will be sent to your connected listing.' : 'This is the shared published version used by your website widgets.'}</p></div><div className="composer-change-list">{changes.length ? changes.map((row, index) => <div key={`${row.label}-${index}`}><strong>{row.label}</strong><span>{row.after || 'Removed'}</span></div>) : <p className="notice subtle">No unpublished changes on this page.</p>}</div></div>}
+          {activeChannel && selected.includes(activeChannel.id) ? renderSocialEditor(activeChannel) : renderCorePreview()}
         </aside>
       </div>
       <footer className="composer-footer"><Button variant="ghost" onClick={onClose}>Keep editing</Button><div><Button variant="outline" disabled={readonly || savingDraft} onClick={() => void saveDraft()}>{savingDraft ? 'Saving…' : 'Save draft'}</Button><Button disabled={readonly || running || selectedCount === 0 || invalidSocial || changes.length === 0} onClick={() => void runPublishing()}>{selectedCount === 1 && website ? 'Publish to website' : `Publish to ${selectedCount} destinations`} <ArrowRight size={16} /></Button></div></footer>

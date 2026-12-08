@@ -2287,7 +2287,6 @@ Implementation requirements:
                                 }).format(new Date(systemHealth.checkedAt))}`
                               : 'Not checked yet'}
                           </span>
-                          <span>Facebook and Instagram do not carry synced profile hours.</span>
                         </div>
                       </section>
                     </div>

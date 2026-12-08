@@ -122,12 +122,14 @@ export function Widget({
   now: initialNow,
   liveId,
   previewWidgetStyle = false,
+  previewAnnouncement,
 }: {
   schedule: Schedule;
   type?: WidgetType;
   now?: string;
   liveId?: string;
   previewWidgetStyle?: boolean;
+  previewAnnouncement?: Schedule['announcements'][number];
 }) {
   const [liveData, setLiveData] = useState(schedule),
     [currentNow, setCurrentNow] = useState(initialNow || new Date().toISOString()),
@@ -177,8 +179,9 @@ export function Widget({
       exception.end >= status.date &&
       exception.intervals.length === 0,
   );
+  const announcement = previewAnnouncement ?? status.announcement;
   const bannerPreset =
-    type === 'banner' && !previewWidgetStyle ? status.announcement?.bannerPreset : undefined;
+    type === 'banner' && !previewWidgetStyle ? announcement?.bannerPreset : undefined;
   const w = { ...widgetAppearanceFor(data.widget, type), ...bannerPreset };
   const locale = w.language === 'fr' ? 'fr-CA' : w.language === 'en' ? 'en-CA' : automaticLocale;
   const french = locale.toLowerCase().startsWith('fr');
@@ -260,7 +263,7 @@ export function Widget({
       </div>
     );
   if (type === 'banner') {
-    const a = status.announcement;
+    const a = announcement;
     if (!a) return null;
     const announcementStyle = announcementStyles[a.type];
     const AnnouncementIcon = announcementStyle.Icon;

@@ -4,6 +4,7 @@ import {
   formatIntervals,
   widgetAppearanceFor,
   type Schedule,
+  type WidgetType,
 } from './domain';
 
 export const publishScopes = [
@@ -64,18 +65,17 @@ export function publishChanges(
   published: Schedule | null | undefined,
   scope: PublishScope,
 ) {
-  const formatAnnouncementDate = (value: string) =>
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: draft.timezone,
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-    }).format(new Date(value));
-  const rows: { label: string; before: string; after: string }[] = [];
-  const add = (label: string, before: string, after: string) => {
-    if (before !== after) rows.push({ label, before, after });
-  };
+  const rows: {
+    field: keyof Schedule;
+    label: string;
+    before: string;
+    after: string;
+    widgetType?: WidgetType;
+  }[] = [];
   for (const field of fields[scope]) {
+    const add = (label: string, before: string, after: string, widgetType?: WidgetType) => {
+      if (before !== after) rows.push({ field, label, before, after, widgetType });
+    };
     if (field === 'weekly') {
       draft.weekly.forEach((hours, i) =>
         add(
@@ -95,18 +95,20 @@ export function publishChanges(
             ? ''
             : 'intervals' in item
               ? `${item.label} · ${item.start} – ${item.end} · ${formatIntervals(item.intervals)}`
-              : `${item.enabled ? '' : 'Hidden from website · '}${item.message} (${formatAnnouncementDate(item.start)}${item.end ? ` – ${formatAnnouncementDate(item.end)}` : ''})${item.ctaText ? ` · ${item.ctaText}: ${item.ctaUrl}` : ''}`;
+              : `${item.enabled ? '' : 'Hidden from website · '}${item.message || 'No message'}${item.ctaText ? ` · ${item.ctaText}: ${item.ctaUrl}` : ''}`;
         const announcementLabel =
-          after && 'message' in after && after.title && after.title !== after.message
+          after && 'message' in after && after.title
             ? after.title
-            : before && 'message' in before && before.title && before.title !== before.message
+            : before && !after && 'message' in before && before.title
               ? before.title
               : 'Website update';
-        add(
-          field === 'exceptions' ? 'Holidays & exceptions' : announcementLabel,
-          describe(before),
-          describe(after),
-        );
+        if (field === 'announcements') {
+          if (JSON.stringify(before) !== JSON.stringify(after)) {
+            rows.push({ field, label: announcementLabel, before: describe(before), after: describe(after) });
+          }
+        } else {
+          add('Holidays & exceptions', describe(before), describe(after));
+        }
       }
     } else if (field === 'widget') {
       for (const key of Object.keys(draft.widget) as (keyof Schedule['widget'])[]) {
@@ -137,10 +139,11 @@ export function publishChanges(
               `${name} · OpenSync branding`,
               before[key] === false ? 'Hidden' : 'Visible',
               after[key] === false ? 'Hidden' : 'Visible',
+              type,
             );
           else {
             const label = key.replace(/([A-Z])/g, ' $1').toLowerCase();
-            add(`${name} · ${label}`, String(before[key]), String(after[key]));
+            add(`${name} · ${label}`, String(before[key]), String(after[key]), type);
           }
         }
       }
@@ -148,11 +151,12 @@ export function publishChanges(
       const defaults = defaultSchedule().widgetVisibility;
       const nextVisibility = draft.widgetVisibility || defaults;
       const previousVisibility = published?.widgetVisibility || defaults;
-      for (const key of Object.keys(nextVisibility) as (keyof Schedule['widgetVisibility'])[])
+      for (const key of ['hours', 'banner', 'status'] as const)
         add(
           `${key === 'hours' ? 'Hours' : key === 'banner' ? 'Banner' : 'Status'} widget`,
           previousVisibility[key] ? 'Visible' : 'Hidden',
           nextVisibility[key] ? 'Visible' : 'Hidden',
+          key,
         );
     } else if (field === 'logo' || field === 'monogram') {
       if ((published?.[field] || '') !== (draft[field] || ''))

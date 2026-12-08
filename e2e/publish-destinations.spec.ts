@@ -12,7 +12,7 @@ test('page-specific publishing customizes destinations without wizard navigation
   await publishButton.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: 'Publish opening hours' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /Review changes/ })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Review changes' })).toBeVisible();
   await expect(dialog.getByRole('heading', { name: 'Destinations' })).toBeVisible();
   for (const label of ['Instagram post', 'Instagram story', 'Facebook post', 'Facebook story']) {
     await expect(dialog.getByRole('checkbox', { name: new RegExp(label) })).toBeVisible();
@@ -50,7 +50,7 @@ test('publishing hours preserves unrelated drafts and shows before and after', a
   await page.getByRole('button', { name: 'Publish changes', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/Monday/).first()).toBeVisible();
-  await dialog.getByRole('button', { name: /Review changes/ }).click();
+  await dialog.getByRole('button', { name: 'Edit changes' }).click();
   await expect(dialog.getByLabel('Opening time 1').first()).toHaveValue('10:00');
   await dialog.getByRole('button', { name: 'Publish to website' }).click();
   await expect(dialog.getByRole('heading', { name: 'Demo update complete' })).toBeVisible();
@@ -58,6 +58,43 @@ test('publishing hours preserves unrelated drafts and shows before and after', a
   expect(state.published.weekly[0]).toEqual([{ open: '10:00', close: '18:00' }]);
   expect(state.published.name).not.toBe('Unpublished business name');
   expect(state.draft.name).toBe('Unpublished business name');
+});
+
+test('publish review keeps content, design, and preview above reachable actions', async ({ page }, info) => {
+  if (info.project.name === 'desktop') await page.setViewportSize({ width: 1100, height: 500 });
+  await page.goto('/demo?tab=overview');
+  await page.evaluate((published) => {
+    const draft = structuredClone(published);
+    draft.announcements = [{
+      ...published.announcements[0],
+      title: 'Try OpenSync for free!',
+      message: 'This banner was made with OpenSync.',
+      start: '2099-12-08T12:00:00Z',
+      end: '',
+    }];
+    draft.widget.overrides = { banner: { accent: '#5155d9', borderWidth: 3 } };
+    localStorage.setItem('opensync-demo-v1', JSON.stringify({ draft, published, version: 1, history: [] }));
+  }, demoSchedule);
+  await page.reload();
+  await page.getByRole('button', { name: 'Publish changes', exact: true }).click();
+
+  const dialog = page.getByRole('dialog');
+  const review = dialog.getByRole('complementary', { name: 'Destination preview' });
+  await expect(dialog.getByRole('heading', { name: 'Review changes' })).toHaveCount(1);
+  await expect(review.getByText('This banner was made with OpenSync.', { exact: true }).first()).toBeVisible();
+  await expect(review.getByText(/December 8/)).toHaveCount(0);
+  const widgetPreview = review.getByRole('region', { name: 'Widget preview' });
+  await expect(widgetPreview.getByText('Try OpenSync for free!', { exact: true }).first()).toBeVisible();
+  const design = review.getByText(/Design changes \(\d+\)/);
+  const accent = review.getByText('#5155d9', { exact: false });
+  await expect(accent).toBeHidden();
+  await design.click();
+  await expect(accent).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Publish to website' })).toBeInViewport({ ratio: 1 });
+  if (info.project.name === 'desktop') {
+    await expect(dialog.getByRole('button', { name: 'Save draft' })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('button', { name: 'Keep editing' })).toBeInViewport({ ratio: 1 });
+  }
 });
 
 test('announcement publishing uses its title, message, and saved Social Studio presets', async ({
