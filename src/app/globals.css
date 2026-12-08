@@ -3451,6 +3451,23 @@ button:not(.btn) {
 .auth-form form .btn {
   margin-top: 10px;
 }
+.auth-google-button {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.auth-google-button img {
+  max-width: 100%;
+  height: auto;
+}
+.auth-google-button:hover:not(:disabled) img {
+  filter: brightness(0.97);
+}
 .auth-links {
   display: flex;
   justify-content: space-between;

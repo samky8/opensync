@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Eye, EyeOff } from 'lucide-react';
@@ -178,14 +179,20 @@ export function AuthForm({
             </Button>
           </form>
           {google && (
-            <Button
-              className="full"
-              variant="outline"
+            <button
+              className="auth-google-button"
+              type="button"
               disabled={busy}
               onClick={() => void send('google')}
             >
-              Continue with Google
-            </Button>
+              <Image
+                src="/images/google-sign-in-light.png"
+                alt="Sign in with Google"
+                width={180}
+                height={40}
+                unoptimized
+              />
+            </button>
           )}
           <div className="auth-links">
             {mode === 'login' ? (
