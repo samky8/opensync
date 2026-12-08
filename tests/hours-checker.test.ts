@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { checkBusinessHours, parseWebsiteHours } from '@/lib/hours-checker';
+import { reserveGooglePlacesRequest } from '@/lib/google-places-quota';
+
+vi.mock('@/lib/google-places-quota', () => ({ reserveGooglePlacesRequest: vi.fn(async () => true) }));
 
 afterEach(() => {
   delete process.env.GOOGLE_PLACES_API_KEY;
@@ -54,6 +57,25 @@ it('refuses to fetch private network addresses', async () => {
   expect(website?.detail).toContain('Private network');
 });
 
+it('does not call Google when the quota is exhausted or unavailable', async () => {
+  process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  vi.mocked(reserveGooglePlacesRequest)
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error('Database unavailable'));
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const capped = await checkBusinessHours('Juniper & Oak Toronto');
+    expect(capped.findings[0]?.detail).toContain('paused until next month');
+    const unavailable = await checkBusinessHours('Juniper & Oak Toronto');
+    expect(unavailable.findings[0]?.detail).toContain('temporarily unavailable');
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    errorLog.mockRestore();
+  }
+});
+
 it('reads live hours and temporary closure status from Google Business Profile', async () => {
   process.env.GOOGLE_PLACES_API_KEY = 'test-key';
   const fetchMock = vi.fn().mockResolvedValue(
@@ -82,6 +104,11 @@ it('reads live hours and temporary closure status from Google Business Profile',
 
   expect(result.name).toBe('Juniper & Oak');
   expect(result.schedule.source).toBe('Google Business Profile');
+  expect(result.googleMatch).toEqual({
+    name: 'Juniper & Oak',
+    address: undefined,
+    mapsUrl: undefined,
+  });
   expect(result.schedule.temporarilyClosed).toBe(true);
   expect(result.schedule.openNow).toBe(false);
   expect(google?.status).toBe('Temporarily closed');
@@ -91,6 +118,45 @@ it('reads live hours and temporary closure status from Google Business Profile',
   expect((request.headers as Record<string, string>)['x-goog-fieldmask']).toContain(
     'places.businessStatus',
   );
+});
+
+it('uses a Google Maps URL as an explicit listing override', async () => {
+  process.env.GOOGLE_PLACES_API_KEY = 'test-key';
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        places: [
+          {
+            displayName: { text: 'Correct Coffee' },
+            formattedAddress: '22 Front St, Toronto, ON',
+            googleMapsUri: 'https://maps.google.com/?cid=correct',
+            regularOpeningHours: { weekdayDescriptions: ['Monday: 9:00 AMâ€“5:00 PM'] },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+
+  const result = await checkBusinessHours(
+    'https://www.google.com/maps/place/Correct+Coffee/@43.1,-79.1,15z',
+  );
+  const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
+
+  expect(JSON.parse(String(request.body)).textQuery).toBe('Correct Coffee');
+  expect(JSON.parse(String(request.body)).locationBias).toEqual({
+    circle: {
+      center: { latitude: 43.1, longitude: -79.1 },
+      radius: 1_000,
+    },
+  });
+  expect(result.name).toBe('Correct Coffee');
+  expect(result.googleMatch).toEqual({
+    name: 'Correct Coffee',
+    address: '22 Front St, Toronto, ON',
+    mapsUrl: 'https://maps.google.com/?cid=correct',
+  });
 });
 
 it('treats all-week midnight-to-midnight Google hours as temporarily closed', async () => {

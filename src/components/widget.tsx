@@ -129,23 +129,26 @@ export function Widget({
   liveId?: string;
   previewWidgetStyle?: boolean;
 }) {
-  const [data, setData] = useState(schedule),
-    [now, setNow] = useState(initialNow || new Date().toISOString()),
+  const [liveData, setLiveData] = useState(schedule),
+    [currentNow, setCurrentNow] = useState(initialNow || new Date().toISOString()),
     [automaticLocale, setAutomaticLocale] = useState('en-CA'),
     [hoursDisclosure, setHoursDisclosure] = useState<{
       expandedByDefault: boolean;
       expanded: boolean;
     } | null>(null),
     [unavailable, setUnavailable] = useState(false);
-  useEffect(() => setData(schedule), [schedule]);
+  useEffect(() => {
+    if (liveId) setLiveData(schedule);
+  }, [liveId, schedule]);
   useEffect(() => {
     const preferred = navigator.languages.find((language) => /^(en|fr)(-|$)/i.test(language));
     setAutomaticLocale(preferred ?? 'en-CA');
   }, []);
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date().toISOString()), 15000);
+    if (!liveId && initialNow) return;
+    const timer = setInterval(() => setCurrentNow(new Date().toISOString()), 15000);
     return () => clearInterval(timer);
-  }, []);
+  }, [initialNow, liveId]);
   useEffect(() => {
     if (!liveId) return;
     const refresh = async () => {
@@ -153,7 +156,7 @@ export function Widget({
         const res = await fetch(`/api/public/${liveId}`, { cache: 'no-store' });
         if (!res.ok) throw new Error();
         const body = await res.json();
-        setData(body.schedule);
+        setLiveData(body.schedule);
         setUnavailable(false);
       } catch {
         setUnavailable(true);
@@ -162,6 +165,10 @@ export function Widget({
     const timer = setInterval(refresh, 30000);
     return () => clearInterval(timer);
   }, [liveId]);
+  // Editor previews are controlled by their props. Reading them directly prevents a stale
+  // render between a dashboard edit and the effect that used to copy that edit into state.
+  const data = liveId ? liveData : schedule;
+  const now = liveId || !initialNow ? currentNow : initialNow;
   const status = getStatus(data, new Date(now));
   const activeExtendedClosure = data.exceptions.find(
     (exception) =>

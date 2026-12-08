@@ -78,7 +78,21 @@ import { POST as webhook } from '../src/app/api/billing/webhook/route';
 import { accountEntitlementsFor, apiError, entitlementsFor, planFor } from '../src/lib/server';
 import { getAdminAccount, listAdminAccounts } from '../src/lib/admin-accounts';
 import { runNotificationChecks, sendOneNotificationEmail } from '../src/lib/notification-system';
+import { reserveGooglePlacesRequest } from '../src/lib/google-places-quota';
 const pg = new PGlite();
+
+it('reserves only the last Google Places request when concurrent calls reach the cap', async () => {
+  await pg.exec(`
+    insert into public.google_places_usage (billing_month, requests)
+    values
+      ((date_trunc('month', now() at time zone 'America/Los_Angeles') - interval '1 month')::date, 950),
+      (date_trunc('month', now() at time zone 'America/Los_Angeles')::date, 949);
+  `);
+  const results = await Promise.all(Array.from({ length: 4 }, () => reserveGooglePlacesRequest()));
+  expect(results.filter(Boolean)).toHaveLength(1);
+  expect(await reserveGooglePlacesRequest()).toBe(false);
+});
+
 const migratedAccount = randomUUID();
 const legacyPaidWorkspace = randomUUID();
 const legacyTrialWorkspace = randomUUID();
@@ -136,6 +150,7 @@ beforeAll(async () => {
   await pg.exec(await readFile('migrations/007_account_billing.sql', 'utf8'));
   await pg.exec(await readFile('migrations/008_notification_settings.sql', 'utf8'));
   await pg.exec(await readFile('migrations/009_system_health.sql', 'utf8'));
+  await pg.exec(await readFile('migrations/010_google_places_usage.sql', 'utf8'));
   await pg.query(
     'insert into auth.users(id,email,email_confirmed_at) values($1,$2,now()),($3,$4,now())',
     [shared.user, 'test@example.com', '22222222-2222-4222-8222-222222222222', 'other@example.com'],

@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { importGoogleBusinessHours } from '@/lib/hours-checker';
 
+vi.mock('@/lib/google-places-quota', () => ({ reserveGooglePlacesRequest: async () => true }));
+
 afterEach(() => {
   delete process.env.GOOGLE_PLACES_API_KEY;
   vi.unstubAllGlobals();

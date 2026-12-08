@@ -2024,10 +2024,6 @@ Implementation requirements:
                       Welcome back, <GreetingIcon size={17} aria-hidden="true" />
                     </span>
                     <h1>{draft.name}</h1>
-                    <p>
-                      Keep your hours, announcements, and social channels in sync — all in one
-                      place.
-                    </p>
                   </div>
                   <div className={styles.summaries}>
                     <section className={styles.summary}>
@@ -2853,6 +2849,11 @@ Implementation requirements:
                               min={0}
                               max={4}
                               value={widgetSettings.shadow}
+                              style={
+                                {
+                                  '--range-progress': `${(widgetSettings.shadow / 4) * 100}%`,
+                                } as CSSProperties
+                              }
                               onChange={(event) =>
                                 updateWidgetAppearance({ shadow: Number(event.target.value) })
                               }
@@ -2914,10 +2915,16 @@ Implementation requirements:
                           <div className="widget-range-control">
                             <input
                               type="range"
+                              aria-label="Corner radius"
                               disabled={readonly || plan === 'free'}
                               min={0}
                               max={32}
                               value={widgetSettings.radius}
+                              style={
+                                {
+                                  '--range-progress': `${(widgetSettings.radius / 32) * 100}%`,
+                                } as CSSProperties
+                              }
                               onChange={(e) =>
                                 updateWidgetAppearance({ radius: Number(e.target.value) })
                               }
@@ -3001,7 +3008,6 @@ Implementation requirements:
                               <div className="widget-range-control">
                                 <input
                                   type="range"
-                                  className="banner-size-slider"
                                   aria-label={label}
                                   aria-valuetext={
                                     key === 'verticalPadding'

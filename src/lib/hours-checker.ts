@@ -2,6 +2,7 @@ import 'server-only';
 
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { reserveGooglePlacesRequest } from './google-places-quota';
 import { weeklyFromGooglePeriods, type GoogleHoursPeriod } from './google-hours-import';
 import type { Interval } from './domain';
 
@@ -22,6 +23,11 @@ export type CheckFinding = {
 export type BusinessHoursCheck = {
   name: string;
   checkedUrl?: string;
+  googleMatch?: {
+    name: string;
+    address?: string;
+    mapsUrl?: string;
+  };
   findings: CheckFinding[];
   schedule: CheckSchedule;
 };
@@ -211,10 +217,25 @@ function websiteUrl(input: string) {
     const url = new URL(candidate);
     if (!url.hostname.includes('.') && !isIP(url.hostname)) return undefined;
     if (/^(?:www\.)?(?:google\.[^/]+|maps\.app\.goo\.gl)$/i.test(url.hostname)) return undefined;
+    if (url.hostname === 'goo.gl' && url.pathname.startsWith('/maps/')) return undefined;
     url.hash = '';
     return url;
   } catch {
     return undefined;
+  }
+}
+
+function isGoogleMapsUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      (/(^|\.)google\.[a-z.]+$/i.test(url.hostname) ||
+        url.hostname === 'maps.app.goo.gl' ||
+        (url.hostname === 'goo.gl' && url.pathname.startsWith('/maps/')))
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -294,9 +315,25 @@ function websiteHost(value: string | URL | undefined) {
   }
 }
 
-async function findGooglePlace(query: string, expectedWebsite?: URL) {
+type GoogleLocationBias = {
+  circle: { center: { latitude: number; longitude: number }; radius: number };
+};
+
+async function findGooglePlace(
+  query: string,
+  expectedWebsite?: URL,
+  locationBias?: GoogleLocationBias,
+) {
   const apiKey = process.env.GOOGLE_PLACES_API_KEY;
   if (!apiKey) return undefined;
+  let reserved: boolean;
+  try {
+    reserved = await reserveGooglePlacesRequest();
+  } catch {
+    console.error(JSON.stringify({ event: 'google_places_quota_unavailable' }));
+    throw new Error('Google hours are temporarily unavailable. Please try again later.');
+  }
+  if (!reserved) throw new Error('Google hours lookup is paused until next month.');
   const response = await fetch('https://places.googleapis.com/v1/places:searchText', {
     method: 'POST',
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -310,6 +347,7 @@ async function findGooglePlace(query: string, expectedWebsite?: URL) {
       textQuery: query,
       pageSize: expectedWebsite ? 5 : 1,
       languageCode: 'en',
+      ...(locationBias ? { locationBias } : {}),
     }),
   });
   if (!response.ok) throw new Error(`Google Places returned HTTP ${response.status}.`);
@@ -372,13 +410,59 @@ function googleSearchQuery(input: string) {
   try {
     const candidate = /^https?:\/\//i.test(input) ? input : `https://${input}`;
     const url = new URL(candidate);
-    if (!/(^|\.)google\.[^/]+$|^maps\.app\.goo\.gl$/i.test(url.hostname)) return input;
+    if (!/(^|\.)google\.[^/]+$|^maps\.app\.goo\.gl$|^goo\.gl$/i.test(url.hostname)) return input;
     const placeName = url.pathname.match(/\/maps\/place\/([^/]+)/i)?.[1];
     if (placeName) return decodeURIComponent(placeName.replace(/\+/g, ' '));
     return url.searchParams.get('q') || url.searchParams.get('query') || input;
   } catch {
     return input;
   }
+}
+
+function googleLocationBias(value: string): GoogleLocationBias | undefined {
+  try {
+    const url = new URL(value);
+    const coordinates = url.pathname.match(/\/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (!coordinates) return undefined;
+    const latitude = Number(coordinates[1]);
+    const longitude = Number(coordinates[2]);
+    if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return undefined;
+    return { circle: { center: { latitude, longitude }, radius: 1_000 } };
+  } catch {
+    return undefined;
+  }
+}
+
+async function resolveGoogleSearchQuery(input: string) {
+  if (!isGoogleMapsUrl(input) || !/^https?:\/\//i.test(input)) {
+    return { query: googleSearchQuery(input), locationBias: undefined };
+  }
+
+  let current = new URL(input);
+  for (let redirects = 0; redirects <= 4; redirects += 1) {
+    const query = googleSearchQuery(current.href);
+    if (query !== current.href) {
+      return { query, locationBias: googleLocationBias(current.href) };
+    }
+    if (current.hostname !== 'maps.app.goo.gl' && current.hostname !== 'goo.gl') {
+      return { query, locationBias: googleLocationBias(current.href) };
+    }
+
+    const response = await fetch(current, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { 'user-agent': 'OpenSync-Hours-Checker/1.0 (+https://opensync.ca/hours-checker)' },
+    });
+    const location = response.headers.get('location');
+    if (response.status < 300 || response.status >= 400 || !location) {
+      return { query: current.href, locationBias: undefined };
+    }
+    const next = new URL(location, current);
+    if (!isGoogleMapsUrl(next.href))
+      throw new Error('The Google Maps link redirected unexpectedly.');
+    current = next;
+  }
+  throw new Error('The Google Maps link redirected too many times.');
 }
 
 function friendlyError(error: unknown) {
@@ -481,10 +565,12 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
   let place: GooglePlace | null | undefined;
   let googleError: string | undefined;
   try {
-    const query = parsed?.name
-      ? `${parsed.name} ${url?.hostname || ''}`.trim()
-      : googleSearchQuery(input);
-    place = await findGooglePlace(query, url);
+    if (process.env.GOOGLE_PLACES_API_KEY) {
+      const search = parsed?.name
+        ? { query: `${parsed.name} ${url?.hostname || ''}`.trim(), locationBias: undefined }
+        : await resolveGoogleSearchQuery(input);
+      place = await findGooglePlace(search.query, url, search.locationBias);
+    }
   } catch (error) {
     googleError = friendlyError(error);
   }
@@ -502,6 +588,13 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
 
   const name =
     place?.displayName?.text || parsed?.name || url?.hostname.replace(/^www\./, '') || input;
+  const googleMatch = place
+    ? {
+        name: place.displayName?.text || name,
+        address: place.formattedAddress,
+        mapsUrl: place.googleMapsUri,
+      }
+    : undefined;
   const findings: CheckFinding[] = [];
   const googleHours = place?.currentOpeningHours || place?.regularOpeningHours;
   const temporarilyClosed =
@@ -568,7 +661,7 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
       status: 'URL needed',
       tone: 'warn',
     });
-    return { name, findings, schedule };
+    return { name, googleMatch, findings, schedule };
   }
 
   if (page && parsed) {
@@ -617,7 +710,7 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
         tone: parsed.hasStructuredHours || parsed.hasLiveStatus ? 'good' : 'neutral',
       },
     );
-    return { name: parsed.name || name, checkedUrl: page.url.href, findings, schedule };
+    return { name, checkedUrl: page.url.href, googleMatch, findings, schedule };
   }
 
   findings.push({
@@ -627,5 +720,5 @@ export async function checkBusinessHours(rawInput: string): Promise<BusinessHour
     status: 'Unavailable',
     tone: 'warn',
   });
-  return { name, checkedUrl: url.href, findings, schedule };
+  return { name, checkedUrl: url.href, googleMatch, findings, schedule };
 }

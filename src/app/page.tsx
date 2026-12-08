@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import Script from 'next/script';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -102,6 +103,10 @@ export default async function Home() {
           __html: JSON.stringify(structuredData).replace(/</g, '\\u003c'),
         }}
       />
+      <div
+        data-opensync="83a85a90-4baa-43e3-8dfd-b1043d512217"
+        data-type="banner"
+      />
       <nav className="marketing-nav">
         <Link href="/" className="brand">
           <span className="brand-mark">o</span>OpenSync<span className="brand-dot">.</span>
@@ -122,7 +127,7 @@ export default async function Home() {
         <section className="hero">
           <HeroShader />
           <RevealHeading>
-            Update your business hours once, <em>automatically synced everywhere.</em>
+            Change your business hours once. <em>Updated everywhere automatically.</em>
           </RevealHeading>
           <p>{description}</p>
           <div className="hero-actions">
@@ -450,6 +455,7 @@ export default async function Home() {
           <span>Business updates, made simple.</span>
         </div>
       </footer>
+      <Script src="https://opensync.ca/embed.js" />
     </div>
   );
 }
