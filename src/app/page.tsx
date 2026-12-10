@@ -29,7 +29,7 @@ import { pageMetadata } from '@/lib/seo';
 export const dynamic = 'force-dynamic';
 
 const description =
-  'Update your hours once and they are automatically updated across all platforms (Google, website, social media and more). Perfect for holiday hours and announcements.';
+  'Manage business opening hours and holiday closures in one dashboard. Publish live website widgets and sync hours to Google Search and Maps with a connected Google Business Profile on Pro or Business.';
 
 export const metadata: Metadata = pageMetadata('/');
 
@@ -59,6 +59,13 @@ const structuredData = {
       description,
       applicationCategory: 'BusinessApplication',
       operatingSystem: 'Web',
+      featureList: [
+        'Live website business hours, open or closed status and announcements',
+        'Regular and special hours publishing to connected Google Business Profile (Pro or Business)',
+        'Live comparison of Google Business Profile hours',
+        'Holiday hours and closures',
+        'Social post and story creation',
+      ],
       offers: [
         { '@type': 'Offer', name: 'Free', price: 0, priceCurrency: 'CAD' },
         { '@type': 'Offer', name: 'Pro', price: 9, priceCurrency: 'CAD' },
@@ -127,9 +134,10 @@ export default async function Home() {
         <section className="hero">
           <HeroShader />
           <RevealHeading>
-            Change your business hours once. <em>Updated everywhere automatically.</em>
+            Update your business hours once. <em>Sync Google and your website.</em>
           </RevealHeading>
           <p>{description}</p>
+          <p><Link href="/google-business-profile-sync">Learn how Google Business Profile sync works</Link></p>
           <div className="hero-actions">
             <Button asChild>
               <Link href="/signup">
@@ -271,8 +279,8 @@ export default async function Home() {
                 },
                 {
                   icon: ShieldCheck,
-                  title: 'Clear about every change.',
-                  copy: 'Drafts stay private. Published versions are recorded. See what reached your website and what still needs attention.',
+                  title: 'Sync with Google Search and Maps.',
+                  copy: 'On Pro or Business, connect your Google Business Profile, compare current hours and publish regular or special hours to Google. Track delivery in History.',
                 },
               ].map((f) => (
                 <div key={f.title}>
@@ -310,6 +318,7 @@ export default async function Home() {
                   'Everything in Free',
                   'Scheduled updates & expiry',
                   'Custom widget branding',
+                  'Google Business Profile hours sync',
                 ],
               },
               {
@@ -363,7 +372,7 @@ export default async function Home() {
           {[
             [
               'What is OpenSync?',
-              'OpenSync is a web app for managing regular business hours, holiday closures, and announcements. Publish live hours to a website widget and create updates to share on Instagram or Facebook.',
+              'OpenSync is a web app for managing regular business hours, holiday closures, and announcements. Publish live website hours, send approved hours updates to Google Business Profile on Pro or Business, and create Instagram or Facebook updates.',
             ],
             [
               'Is the OpenSync business hours widget free?',
@@ -376,6 +385,10 @@ export default async function Home() {
             [
               'How do I update my hours on Google Maps?',
               'Connect an eligible Google Business Profile on Pro or Business. Select Google when you review and publish your hours, then track delivery in History.',
+            ],
+            [
+              'Does OpenSync automatically copy changes made directly in Google to my website?',
+              'No. OpenSync is the source of your published website schedule. You can compare current Google hours, but edits made directly in Google are not automatically imported. Review and publish changes in OpenSync to keep both destinations aligned.',
             ],
             [
               'Do I need Google to use OpenSync?',
@@ -444,6 +457,7 @@ export default async function Home() {
             <div className="footer-nav-group">
               <h2>Resources</h2>
               <Link href="/help">Help centre</Link>
+              <Link href="/how-to-sync-business-hours">How to sync business hours</Link>
               <Link href="/privacy">Privacy</Link>
               <Link href="/terms">Terms</Link>
               <Link href="/login">Log in</Link>
