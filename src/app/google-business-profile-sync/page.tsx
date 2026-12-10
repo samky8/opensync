@@ -14,8 +14,12 @@ export default function Page() {
           Change your hours once. <em>Keep every listing aligned.</em>
         </>
       }
-      description="Manage website hours in OpenSync and choose when to send regular and special hours to your connected Google Business Profile."
+      description="Sync business hours across your website, Google Search and Google Maps. Publish your website schedule in OpenSync and choose when to send regular and special hours to your connected Google Business Profile on Pro or Business."
       audience="Businesses seeking hours synchronization"
+      availabilityNote={{
+        title: 'Website widgets are free; Google publishing is a paid feature.',
+        text: 'Google Business Profile publishing requires Pro ($9 CAD/month) or Business ($19 CAD/month), authorized access to an eligible location and a configured connection. OpenSync publishes approved changes to Google; it does not automatically copy edits made directly in Google back to your website.',
+      }}
       demoLabel="SYNC FLOW PREVIEW"
       Demo={SyncDemo}
       benefits={[
@@ -64,6 +68,18 @@ export default function Page() {
       ]}
       faq={[
         {
+          question: 'Can I update my business hours from my phone?',
+          answer: 'OpenSync is available on the web today. An iOS app is in development and coming soon, designed to make quick hours updates more convenient on the go.',
+        },
+        {
+          question: 'How much does Google Business Profile hours sync cost?',
+          answer: 'Pro costs $9 CAD per month and Business costs $19 CAD per month. The Free plan includes one location and website widgets but not Google publishing.',
+        },
+        {
+          question: 'Is this a two-way automatic Google hours sync?',
+          answer: 'No. OpenSync sends hours you approve to Google and can compare current Google hours. Changes made directly in Google do not automatically update your OpenSync website schedule.',
+        },
+        {
           question: 'Does an accepted Google update appear instantly?',
           answer:
             'Not always. Accepted means Google received the change; public visibility and review timing are controlled by Google.',
@@ -71,7 +87,7 @@ export default function Page() {
         {
           question: 'Can I sync special holiday hours?',
           answer:
-            'OpenSync manages special hours, but destination support and delivery depend on your connected profile and enabled publishing features.',
+            'Yes. Publish regular and special hours, including holiday closures, to your website and eligible connected Google Business Profile. Website announcements are not sent to Google; Google controls public display.',
         },
         {
           question: 'What do I need to connect Google?',

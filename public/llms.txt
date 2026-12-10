@@ -1,0 +1,23 @@
+# OpenSync
+
+> Business hours management and live website widgets, with optional publishing to Google Business Profile.
+
+OpenSync is a web application at https://opensync.ca/. Businesses manage weekly hours, holiday exceptions and closures, and publish website widgets. On Pro and Business, authorized users can select a connected eligible Google Business Profile when publishing regular and special hours.
+
+OpenSync publishes approved hours to Google; changes made directly in Google are not automatically imported into the website schedule. Google controls public visibility. Website announcements are not sent to Google. Social post and story creation is available; direct publishing requires eligible connected Meta accounts.
+
+An iOS app is currently in development and coming soon for convenient, quick business hours updates on the go. The web app is available today.
+
+Monthly pricing in CAD: Free $0 (one location and website widgets), Pro $9 (includes Google publishing), Business $19 (includes multiple locations and staff accounts).
+
+## Product and documentation
+- [Home and pricing](https://opensync.ca/#pricing)
+- [Google Business Profile hours sync](https://opensync.ca/google-business-profile-sync)
+- [How to sync business hours](https://opensync.ca/how-to-sync-business-hours)
+- [Help centre](https://opensync.ca/help)
+- [Free business hours widget](https://opensync.ca/free-business-hours-widget)
+- [WordPress widget](https://opensync.ca/wordpress-business-hours-widget)
+- [Wix widget](https://opensync.ca/wix-business-hours-widget)
+- [Squarespace widget](https://opensync.ca/squarespace-business-hours-widget)
+- [Holiday hours widget](https://opensync.ca/holiday-hours-widget)
+- [Privacy notice](https://opensync.ca/privacy)

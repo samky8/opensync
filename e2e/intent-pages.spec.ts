@@ -37,3 +37,25 @@ test('the holiday graphic generator has editable inputs and a download action', 
   await expect(page.locator('.graphic-preview')).toContainText('Corner Market');
   await expect(page.getByRole('button', { name: 'Download PNG' })).toBeEnabled();
 });
+
+
+test('Google hours documentation is discoverable and explains sync direction and pricing', async ({ page, request }) => {
+  await page.goto('/');
+  await expect(page).toHaveTitle(/Google.*Website/i);
+  await expect(page.getByText('iOS app coming soon.', { exact: true })).toBeVisible();
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/icon.svg');
+  await expect(page.getByRole('link', { name: 'How to sync business hours', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'How to sync business hours', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('How to sync business hours');
+  await expect(page.getByText('edits made directly in Google do not automatically change your website widget', { exact: false })).toBeVisible();
+  await expect(page.getByText(/Pro \(\$9\/month\)/)).toBeVisible();
+  const sitemap = await request.get('/sitemap.xml');
+  expect(sitemap.ok()).toBeTruthy();
+  expect(await sitemap.text()).toContain('https://opensync.ca/how-to-sync-business-hours');
+  const robots = await request.get('/robots.txt');
+  expect(robots.ok()).toBeTruthy();
+  expect(await robots.text()).toContain('OAI-SearchBot');
+  const llms = await request.get('/llms.txt');
+  expect(llms.ok()).toBeTruthy();
+  expect(await llms.text()).toContain('https://opensync.ca/how-to-sync-business-hours');
+});

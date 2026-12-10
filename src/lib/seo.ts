@@ -21,9 +21,9 @@ export type PublicPage = {
 export const publicPages: PublicPage[] = [
   {
     path: '/',
-    title: 'OpenSync – Business Hours & Website Widgets',
+    title: 'Sync Business Hours Across Google & Your Website',
     description:
-      'Update your hours once and they are automatically updated across all platforms (Google, website, social media and more). Perfect for holiday hours and announcements.',
+      'Manage business opening hours and holiday closures in one dashboard. Publish live website widgets and sync hours to Google Search and Maps with a connected Google Business Profile on Pro or Business.',
     priority: 1,
     changeFrequency: 'weekly',
   },
@@ -125,10 +125,10 @@ export const publicPages: PublicPage[] = [
   },
   {
     path: '/google-business-profile-sync',
-    title: 'Google Business Profile Hours Sync',
+    title: 'Sync Google Business Profile Hours With Your Website',
     description:
-      'Connect Google Business Profile, publish regular and special hours, and track delivery from OpenSync.',
-    priority: 0.65,
+      'Manage website opening hours and publish regular and holiday hours to Google Search and Maps with OpenSync. Compare current Google hours and track delivery.',
+    priority: 0.95,
     changeFrequency: 'monthly',
   },
   {
@@ -145,6 +145,14 @@ export const publicPages: PublicPage[] = [
     description:
       'Scan the opening hours published on a business website and compare them with Google Maps when available.',
     priority: 0.5,
+    changeFrequency: 'monthly',
+  },
+  {
+    path: '/how-to-sync-business-hours',
+    title: 'How to Sync Business Hours Across Google and Your Website',
+    description:
+      'Learn to connect Google Business Profile, embed live website hours, publish holiday hours and verify delivery with OpenSync.',
+    priority: 0.9,
     changeFrequency: 'monthly',
   },
   {

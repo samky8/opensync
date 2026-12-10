@@ -47,7 +47,18 @@ export default async function Page({ params }: { params: Promise<{ info: string 
       {info === 'help' ? (
         <>
           <span className="eyebrow">HELP CENTRE</span>
-          <h1>A little help to get in sync.</h1>
+          <h1>OpenSync help centre: business hours and Google sync</h1>
+          <p>Learn to manage regular and holiday hours, install live website widgets and publish hours to Google Search and Maps.</p>
+          <h2>Product guides</h2>
+          <ul>
+            <li><Link href="/how-to-sync-business-hours">How to sync business hours across Google and your website</Link></li>
+            <li><Link href="/google-business-profile-sync">Google Business Profile integration and requirements</Link></li>
+            <li><Link href="/free-business-hours-widget">Free business hours widget</Link></li>
+            <li><Link href="/wordpress-business-hours-widget">WordPress installation</Link></li>
+            <li><Link href="/wix-business-hours-widget">Wix installation</Link></li>
+            <li><Link href="/squarespace-business-hours-widget">Squarespace installation</Link></li>
+            <li><Link href="/holiday-hours-widget">Holiday hours widget</Link></li>
+          </ul>
           <h2>Your first update</h2>
           <ol>
             <li>Create an account and verify your email.</li>
@@ -83,11 +94,15 @@ export default async function Page({ params }: { params: Promise<{ info: string 
           </p>
           <h2>Google connection</h2>
           <p>
-            Connection requires approved Business Profile API access, configured credentials, a
-            selected location, and an eligible plan. In History, “accepted” means Google accepted
+            Google publishing requires an eligible Google Business Profile location you are authorized
+            to manage, a configured connection and a Pro ($9 CAD/month) or Business ($19 CAD/month)
+            plan. The Free plan supports website widgets without Google. OpenSync compares live
+            Google hours but does not automatically import changes made directly in Google. In History, “accepted” means Google accepted
             your hours update; it does not confirm public visibility. Reconnect if permission was
             revoked.
           </p>
+          <h2>iOS app coming soon</h2>
+          <p>Our iOS app is in development to make quick business hours updates more convenient on the go. Use OpenSync on the web today.</p>
           <h2>Need a hand?</h2>
           <p>
             <Link href="/dashboard?tab=help">Sign in to submit a support request</Link>. Requests
