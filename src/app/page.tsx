@@ -151,6 +151,7 @@ export default async function Home() {
             </Button>
           </div>
           <small>No credit card. No complicated setup. Just a little more time.</small>
+          <p><strong>iOS app coming soon.</strong> We’re building a faster, more convenient way to make quick business hours updates on the go.</p>
           <div className="hero-product">
             <div className="product-toolbar">
               <span className="brand">
@@ -389,6 +390,10 @@ export default async function Home() {
             [
               'Does OpenSync automatically copy changes made directly in Google to my website?',
               'No. OpenSync is the source of your published website schedule. You can compare current Google hours, but edits made directly in Google are not automatically imported. Review and publish changes in OpenSync to keep both destinations aligned.',
+            ],
+            [
+              'Is there an OpenSync iOS app?',
+              'An iOS app is currently in development and coming soon, designed for quick hours changes and unexpected closures when you are away from your desk. OpenSync is available on the web today.',
             ],
             [
               'Do I need Google to use OpenSync?',

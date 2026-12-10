@@ -68,6 +68,10 @@ export default function Page() {
       ]}
       faq={[
         {
+          question: 'Can I update my business hours from my phone?',
+          answer: 'OpenSync is available on the web today. An iOS app is in development and coming soon, designed to make quick hours updates more convenient on the go.',
+        },
+        {
           question: 'How much does Google Business Profile hours sync cost?',
           answer: 'Pro costs $9 CAD per month and Business costs $19 CAD per month. The Free plan includes one location and website widgets but not Google publishing.',
         },

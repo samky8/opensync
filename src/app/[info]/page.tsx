@@ -101,6 +101,8 @@ export default async function Page({ params }: { params: Promise<{ info: string 
             your hours update; it does not confirm public visibility. Reconnect if permission was
             revoked.
           </p>
+          <h2>iOS app coming soon</h2>
+          <p>Our iOS app is in development to make quick business hours updates more convenient on the go. Use OpenSync on the web today.</p>
           <h2>Need a hand?</h2>
           <p>
             <Link href="/dashboard?tab=help">Sign in to submit a support request</Link>. Requests

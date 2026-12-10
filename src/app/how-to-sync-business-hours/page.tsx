@@ -61,6 +61,8 @@ export default function Page() {
         can compare live Google hours and send approved regular and special hours to Google,
         but edits made directly in Google do not automatically change your website widget.
       </p>
+      <h2>Quick updates on the go</h2>
+      <p>OpenSync is available on the web today. An iOS app is in development and coming soon for convenient, quick business hours changes away from your desk.</p>
       <h2>Pricing in Canadian dollars</h2>
       <ul>
         <li>Free ($0/month): one location, regular and special hours, three website widgets.</li>

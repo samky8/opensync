@@ -42,6 +42,8 @@ test('the holiday graphic generator has editable inputs and a download action', 
 test('Google hours documentation is discoverable and explains sync direction and pricing', async ({ page, request }) => {
   await page.goto('/');
   await expect(page).toHaveTitle(/Google.*Website/i);
+  await expect(page.getByText('iOS app coming soon.', { exact: true })).toBeVisible();
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/icon.svg');
   await expect(page.getByRole('link', { name: 'How to sync business hours', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'How to sync business hours', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('How to sync business hours');

@@ -6,6 +6,8 @@ OpenSync is a web application at https://opensync.ca/. Businesses manage weekly 
 
 OpenSync publishes approved hours to Google; changes made directly in Google are not automatically imported into the website schedule. Google controls public visibility. Website announcements are not sent to Google. Social post and story creation is available; direct publishing requires eligible connected Meta accounts.
 
+An iOS app is currently in development and coming soon for convenient, quick business hours updates on the go. The web app is available today.
+
 Monthly pricing in CAD: Free $0 (one location and website widgets), Pro $9 (includes Google publishing), Business $19 (includes multiple locations and staff accounts).
 
 ## Product and documentation
