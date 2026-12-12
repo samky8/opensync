@@ -356,8 +356,15 @@ async function findGooglePlace(
   if (!expectedWebsite) return places[0] ?? null;
 
   const expectedHost = websiteHost(expectedWebsite);
-  const websiteMatch = places.find((place) => websiteHost(place.websiteUri) === expectedHost);
-  if (websiteMatch) return websiteMatch;
+  const websiteMatches = places.filter((place) => websiteHost(place.websiteUri) === expectedHost);
+  // Chain locations may share a domain. Prefer the specific location page when supplied.
+  const expectedPath = expectedWebsite.pathname.replace(/\/$/, '');
+  const exactPage = expectedPath && websiteMatches.find((place) => {
+    const url = place.websiteUri ? websiteUrl(place.websiteUri) : undefined;
+    return url?.pathname.replace(/\/$/, '') === expectedPath;
+  });
+  if (exactPage) return exactPage;
+  if (websiteMatches.length) return websiteMatches[0];
 
   // A listing may not publish a website. Only accept that result when Google returned one
   // unambiguous candidate; never substitute a different business's website match.
@@ -377,13 +384,23 @@ export async function importGoogleBusinessHours(profile: {
   name: string;
   address?: string;
   website?: string;
+  search?: string;
 }): Promise<GoogleBusinessHoursImport> {
   if (!process.env.GOOGLE_PLACES_API_KEY)
     throw new Error('Google hours import is not configured on this deployment.');
 
-  const expectedWebsite = profile.website ? websiteUrl(profile.website) : undefined;
-  const query = [profile.name, profile.address, profile.website].filter(Boolean).join(' ').trim();
-  const place = await findGooglePlace(query, expectedWebsite);
+  // A correction is a fresh lookup, not constrained by the originally entered website.
+  const override = profile.search?.trim();
+  const input = override || profile.website || '';
+  const mapsLink = isGoogleMapsUrl(input);
+  const expectedWebsite = !mapsLink && input ? websiteUrl(input) : undefined;
+  const search = mapsLink
+    ? await resolveGoogleSearchQuery(input)
+    : {
+        query: override || [expectedWebsite?.href, profile.name, profile.address].filter(Boolean).join(' ').trim(),
+        locationBias: undefined,
+      };
+  const place = await findGooglePlace(search.query, expectedWebsite, search.locationBias);
   if (!place)
     throw new Error('Google Business Profile not found. Check the business details and try again.');
   if (place.businessStatus === 'CLOSED_PERMANENTLY')

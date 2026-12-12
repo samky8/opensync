@@ -438,7 +438,10 @@ export function Dashboard({
       address?: string;
       timezone?: string;
       temporarilyClosed: boolean;
+      weekly: Schedule['weekly'];
     }>(),
+    [googleHoursSearch, setGoogleHoursSearch] = useState(''),
+    [editingGoogleHoursLocation, setEditingGoogleHoursLocation] = useState(false),
     [remote, setRemote] = useState(''),
     [demoHistory, setDemoHistory] = useState([
       {
@@ -779,6 +782,11 @@ export function Dashboard({
     return () => window.removeEventListener('popstate', onBackOrForward);
   }, []);
   useEffect(() => {
+    setGoogleHoursImport(undefined);
+    setGoogleHoursSearch('');
+    setEditingGoogleHoursLocation(false);
+  }, [selected]);
+  useEffect(() => {
     if (tab !== 'integrations') return;
     const target = document.getElementById(window.location.hash.slice(1));
     target?.focus();
@@ -888,6 +896,15 @@ export function Dashboard({
       'opensync-demo-v1',
       JSON.stringify({ draft: d, published: p, version: v, history: h, brandingInitialized: true }),
     );
+  }
+  async function lookupGoogleHours(search?: string) {
+    setGoogleHoursImport(undefined);
+    const imported = await request('/api/google/hours', {
+      id: selected,
+      ...(search ? { search } : {}),
+    });
+    setGoogleHoursImport(imported);
+    setEditingGoogleHoursLocation(false);
   }
   async function act(fn: () => Promise<void>) {
     setBusy(true);
@@ -1776,43 +1793,74 @@ Implementation requirements:
                         </div>
                         <Globe size={20} />
                       </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy || readonly || !selected}
-                        onClick={() =>
-                          act(async () => {
-                            const imported = (await request('/api/google/hours', {
-                              id: selected,
-                            })) as {
-                              name: string;
-                              address?: string;
-                              timezone?: string;
-                              temporarilyClosed: boolean;
-                              weekly: Schedule['weekly'];
-                            };
-                            setDraft((current) => ({
-                              ...current,
-                              weekly: imported.weekly,
-                              timezone: imported.timezone || current.timezone,
-                            }));
-                            setGoogleHoursImport(imported);
-                            notify(
-                              `Imported current hours from ${imported.name}. Review them below.`,
-                            );
-                          })
-                        }
-                      >
-                        <RefreshCw size={16} />
-                        Import hours from Google
-                      </Button>
+                      <div className="modal-actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={busy || readonly || !selected}
+                          onClick={() => act(() => lookupGoogleHours())}
+                        >
+                          <RefreshCw size={16} />
+                          Import hours from Google
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={busy || readonly || !selected}
+                          onClick={() => {
+                            setEditingGoogleHoursLocation(true);
+                            setGoogleHoursImport(undefined);
+                          }}
+                        >
+                          <Pencil size={16} /> Edit location
+                        </Button>
+                      </div>
+                      {editingGoogleHoursLocation && (
+                        <>
+                          <label>
+                            Find the correct Google listing
+                            <input
+                              value={googleHoursSearch}
+                              onChange={(event) => setGoogleHoursSearch(event.target.value)}
+                              placeholder="Business name and address, website or Google Maps URL"
+                              maxLength={500}
+                              disabled={busy || readonly}
+                            />
+                          </label>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={busy || readonly || !selected || !googleHoursSearch.trim()}
+                            onClick={() => act(() => lookupGoogleHours(googleHoursSearch.trim()))}
+                          >
+                            Search Google
+                          </Button>
+                        </>
+                      )}
                       {googleHoursImport && (
-                        <div className="notice" role="status">
-                          Imported from <strong>{googleHoursImport.name}</strong>
-                          {googleHoursImport.address ? ` · ${googleHoursImport.address}` : ''}.
-                          {googleHoursImport.temporarilyClosed
-                            ? ' Google currently marks this business temporarily closed; its regular hours are shown below.'
-                            : ' Review each day before continuing.'}
+                        <div className="notice">
+                          <p>
+                            Google match: <strong>{googleHoursImport.name}</strong>
+                            {googleHoursImport.address ? ` · ${googleHoursImport.address}` : ''}.
+                            {googleHoursImport.temporarilyClosed
+                              ? ' Google marks this business temporarily closed; regular hours can still be imported.'
+                              : ' Is this the correct location?'}
+                          </p>
+                          <Button
+                            type="button"
+                            disabled={busy || readonly}
+                            onClick={() => {
+                              setDraft((current) => ({
+                                ...current,
+                                weekly: googleHoursImport.weekly,
+                                timezone: googleHoursImport.timezone || current.timezone,
+                              }));
+                              notify(`Imported current hours from ${googleHoursImport.name}. Review them below.`);
+                              setGoogleHoursImport(undefined);
+                            }}
+                          >
+                            Use these hours
+                          </Button>
                         </div>
                       )}
                     </div>
