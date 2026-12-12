@@ -6,7 +6,10 @@ import { apiError, checkOrigin, locationAccess, rateLimit } from '@/lib/server';
 export async function POST(req: Request) {
   try {
     checkOrigin(req, true);
-    const id = z.uuid().parse((await req.json()).id);
+    const { id, search } = z.object({
+      id: z.uuid(),
+      search: z.string().trim().min(1).max(500).optional(),
+    }).parse(await req.json());
     const { location, user } = await locationAccess(id, true);
     await rateLimit(`google-hours-import:${user.id}`, 12);
     const profile = scheduleSchema.parse(location.draft);
@@ -14,6 +17,7 @@ export async function POST(req: Request) {
       name: profile.name,
       address: profile.address,
       website: profile.website,
+      search,
     });
     return Response.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
