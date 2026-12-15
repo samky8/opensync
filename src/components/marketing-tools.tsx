@@ -1,40 +1,137 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, Clipboard, Download, MapPin, Navigation, RefreshCw } from 'lucide-react';
 import { Widget } from '@/components/widget';
 import { Button } from '@/components/ui/button';
 import { demoSchedule } from '@/lib/demo';
-import type { Schedule } from '@/lib/domain';
+import { defaultSchedule, scheduleSchema, type Schedule } from '@/lib/domain';
+import { BusinessFields, WeeklyEditor, Periods } from '@/components/editors';
+
+const draftKey = 'opensync:anonymous-hours:v1';
+type Appearance = Schedule['widget'];
 
 export function WidgetBuilder() {
-  const [accent, setAccent] = useState('#5b55c8');
-  const [radius, setRadius] = useState(16);
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [draft, setDraft] = useState<Schedule>(() => defaultSchedule());
+  const [message, setMessage] = useState('');
   const [copied, setCopied] = useState(false);
-  const schedule = useMemo<Schedule>(
-    () => ({ ...demoSchedule, widget: { ...demoSchedule.widget, accent, radius, theme } }),
-    [accent, radius, theme],
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(draftKey);
+      if (saved) {
+        const parsed = scheduleSchema.safeParse(JSON.parse(saved));
+        if (parsed.success) setDraft(parsed.data);
+      }
+    } catch { /* Storage can be unavailable; editing still works. */ }
+  }, []);
+  function change(next: Schedule) {
+    setDraft(next);
+    setCopied(false);
+    setMessage('');
+    try { sessionStorage.setItem(draftKey, JSON.stringify(next)); } catch { /* In-memory fallback. */ }
+  }
+  function appearance(changes: Partial<Appearance>) {
+    change({ ...draft, widget: { ...draft.widget, ...changes, showBranding: true } });
+  }
+  const w = draft.widget;
+  const parsed = scheduleSchema.safeParse(draft);
+  const choices = <K extends keyof Appearance>(key: K, label: string, options: readonly Appearance[K][]) => (
+    <label>{label}<select value={String(w[key])} onChange={(e) => {
+      const value = options.find((option) => String(option) === e.target.value);
+      if (value !== undefined) appearance({ [key]: value });
+    }}>{options.map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}</select></label>
   );
-  const code = '<script src="https://opensync.ca/embed.js" data-business="your-business"></script>';
+  const toggles = [
+    ['showName', 'Show business name'], ['showLogo', 'Show logo'], ['showStatus', 'Show current status'],
+    ['highlightToday', 'Highlight today'], ['showDividers', 'Show section dividers'], ['compact', 'Compact layout'],
+    ['collapsible', 'Allow collapse'], ['expandedByDefault', 'Expanded by default'],
+    ['showNextOpening', 'Show next opening'], ['showTimezone', 'Show time zone'],
+  ] as const;
+  function updateException(index: number, patch: Partial<Schedule['exceptions'][number]>) {
+    change({ ...draft, exceptions: draft.exceptions.map((item, i) => i === index ? { ...item, ...patch } : item) });
+  }
+  async function copy() {
+    if (!parsed.success) return;
+    // The fragment is never transmitted in an HTTP request. The published snippet carries its own data.
+    const fragment = encodeURIComponent(JSON.stringify({ ...parsed.data, website: '', address: '', category: '', announcements: [], widget: { ...parsed.data.widget, showBranding: true } }));
+    const code = '<iframe src="https://opensync.ca/embed/free#' + fragment + '" title="Business opening hours" loading="lazy" referrerpolicy="no-referrer" style="width:100%;max-width:100%;height:680px;border:0;display:block" ></iframe>';
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setMessage('Embed copied. Paste it into a custom HTML block on your website.');
+    } catch {
+      const file = new Blob([code], { type: 'text/plain' });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url; link.download = 'opensync-widget.html'; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage('Embed downloaded as an HTML file.');
+    }
+  }
   return (
-    <div className="intent-tool widget-builder">
+    <div className="intent-tool widget-builder" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
       <div className="tool-controls">
-        <div className="tool-label">Live widget designer</div>
-        <label>Brand colour <input type="color" value={accent} onChange={(e) => setAccent(e.target.value)} /></label>
-        <label>Corner radius <input type="range" min="0" max="28" value={radius} onChange={(e) => setRadius(Number(e.target.value))} /></label>
-        <div className="segmented" aria-label="Widget theme">
-          <button className={theme === 'light' ? 'active' : ''} onClick={() => setTheme('light')}>Light</button>
-          <button className={theme === 'dark' ? 'active' : ''} onClick={() => setTheme('dark')}>Dark</button>
-        </div>
-        <button type="button" className="code-copy" onClick={async () => { await navigator.clipboard?.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1600); }}>
+        <div className="tool-label">Free widget designer</div>
+        <p>No account needed. Your draft and logo stay in this browser session. Export the widget to keep it; to change its hours later, replace the embed or create a free account for live updates.</p>
+        <details open><summary>Business details &amp; logo</summary>
+          <BusinessFields draft={draft} onChange={change} />
+        </details>
+        <details><summary>Regular opening hours</summary><WeeklyEditor draft={draft} onChange={change} /></details>
+        <details><summary>Holiday hours &amp; closures</summary>
+          {draft.exceptions.map((item, i) => <div key={item.id} className="card padded">
+            <label>Label<input maxLength={120} value={item.label} onChange={(e) => updateException(i, { label: e.target.value })} /></label>
+            <label>Start date<input type="date" value={item.start} onChange={(e) => updateException(i, { start: e.target.value, end: e.target.value > item.end ? e.target.value : item.end })} /></label>
+            <label>End date<input type="date" min={item.start} value={item.end} onChange={(e) => updateException(i, { end: e.target.value })} /></label>
+            <Periods value={item.intervals} onChange={(intervals) => updateException(i, { intervals })} />
+            <Button type="button" variant="outline" onClick={() => change({ ...draft, exceptions: draft.exceptions.filter((_, index) => index !== i) })}>Remove exception</Button>
+          </div>)}
+          <Button type="button" variant="outline" disabled={draft.exceptions.length >= 100} onClick={() => {
+            const date = new Intl.DateTimeFormat('sv-SE', { timeZone: draft.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+            change({ ...draft, exceptions: [...draft.exceptions, { id: crypto.randomUUID(), start: date, end: date, label: 'Holiday closure', intervals: [] }] });
+          }}>Add special hours or closure</Button>
+        </details>
+        <details open><summary>Appearance</summary>
+          <div className="form-grid">
+            <label>Accent colour<input type="color" value={w.accent} onChange={(e) => appearance({ accent: e.target.value })} /></label>
+            {choices('theme', 'Theme', ['light', 'dark'])}
+            <label>Background<select value={w.background === 'auto' || w.background === 'none' ? w.background : 'custom'} onChange={(e) => appearance({ background: e.target.value === 'custom' ? '#ffffff' : e.target.value })}><option value="auto">Automatic</option><option value="none">Transparent</option><option value="custom">Custom</option></select></label>
+            {w.background !== 'auto' && w.background !== 'none' && <label>Custom background<input type="color" value={w.background} onChange={(e) => appearance({ background: e.target.value })} /></label>}
+            <label>Border colour<select value={w.borderColour === 'auto' ? 'auto' : 'custom'} onChange={(e) => appearance({ borderColour: e.target.value === 'custom' ? '#e7e9ee' : 'auto' })}><option value="auto">Automatic</option><option value="custom">Custom</option></select></label>
+            {w.borderColour !== 'auto' && <label>Custom border<input type="color" value={w.borderColour} onChange={(e) => appearance({ borderColour: e.target.value })} /></label>}
+            {choices('borderWidth', 'Border thickness (px)', [0,1,2,3,4,5,6,7,8])}
+            {choices('shadow', 'Shadow', [0,1,2,3,4])}
+            <label>Corner radius ({w.radius}px)<input type="range" min="0" max="32" value={w.radius} onChange={(e) => appearance({ radius: Number(e.target.value) })} /></label>
+            {choices('font', 'Typography', ['auto','system','serif','rounded','humanist','mono'])}
+            {choices('fontSize', 'Font size', ['auto',10,11,12,13,14,16,18,20,24])}
+            {choices('alignment', 'Alignment', ['left','center'])}
+          </div>
+        </details>
+        <details><summary>Layout &amp; content</summary>
+          <div className="form-grid">
+            {toggles.map(([key, label]) => <label className="check-label" key={key}><input type="checkbox" checked={w[key]} onChange={(e) => appearance({ [key]: e.target.checked })} />{label}</label>)}
+            {choices('timeFormat', 'Time format', ['auto','12','24'])}
+            {choices('language', 'Language', ['auto','en','fr'])}
+            {choices('weekStart', 'Week starts on', ['monday','sunday'])}
+            {choices('dayFormat', 'Day formatting', ['short','long'])}
+            {choices('upcomingSpecialDays', 'Upcoming special hours (days)', [7,14,30])}
+            {choices('openingSoonMinutes', 'Opening soon (minutes)', [0,15,30,60])}
+            {choices('closingSoonMinutes', 'Closing soon (minutes)', [0,15,30,60])}
+            {(['openLabel','closedLabel','openingSoonLabel','closingSoonLabel'] as const).map((key) => <label key={key}>{key.replace(/([A-Z])/g, ' $1')}<input maxLength={40} value={w[key]} onChange={(e) => appearance({ [key]: e.target.value })} /></label>)}
+          </div>
+          <p>Free exports include OpenSync branding.</p>
+        </details>
+        <Button type="button" variant="outline" onClick={() => change(defaultSchedule())}>Reset designer</Button>
+        {!parsed.success && <p role="alert">{parsed.error.issues[0]?.message || 'Check your business details and hours.'}</p>}
+        <button type="button" className="code-copy" disabled={!parsed.success} onClick={copy}>
           {copied ? <Check size={15} /> : <Clipboard size={15} />} {copied ? 'Copied' : 'Copy embed code'}
         </button>
+        <p role="status">{message}</p>
+        <Button asChild variant="outline"><Link href="/signup">Create an account for live updates</Link></Button>
       </div>
       <div className="tool-preview browser-preview">
-        <div className="browser-dots"><i /><i /><i /><span>juniperandoak.ca/visit</span></div>
-        <div className="sample-site"><span className="sample-script">J&O</span><h3>Good coffee. Kind people.</h3><p>Plan your next visit.</p><Widget schedule={schedule} now="2026-11-18T15:00:00.000Z" /></div>
+        <div className="browser-dots"><i /><i /><i /><span>Website preview</span></div>
+        <div className="sample-site"><h3>{draft.name || 'Your business'}</h3><p>Plan your next visit.</p>{parsed.success ? <Widget schedule={parsed.data} /> : <p>Complete valid business hours to see your preview.</p>}</div>
       </div>
     </div>
   );
