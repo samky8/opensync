@@ -136,8 +136,7 @@ export default async function Home() {
           <RevealHeading>
             Update your business hours once. <em>Sync Google and your website.</em>
           </RevealHeading>
-          <p>{description}</p>
-          <p><Link href="/google-business-profile-sync">Learn how Google Business Profile sync works</Link></p>
+          <p className="!text-white !font-semibold !text-xl md:!text-2xl">Manage business opening hours and holiday closures in one dashboard.</p>
           <div className="hero-actions">
             <Button asChild>
               <Link href="/signup">
@@ -151,7 +150,6 @@ export default async function Home() {
             </Button>
           </div>
           <small>No credit card. No complicated setup. Just a little more time.</small>
-          <p><strong>iOS app coming soon.</strong> We’re building a faster, more convenient way to make quick business hours updates on the go.</p>
           <div className="hero-product">
             <div className="product-toolbar">
               <span className="brand">
@@ -236,7 +234,6 @@ export default async function Home() {
           <HoursReviewSlideshow />
         </section>
         <section className="marketing-section" id="how-it-works">
-          <span className="eyebrow">LESS BUSYWORK. MORE BUSINESS.</span>
           <h2>See one update go everywhere.</h2>
           <figure className="home-promo">
             <HomePromoVideo />
@@ -245,10 +242,10 @@ export default async function Home() {
               Instagram and Facebook. Live social publishing requires eligible connected accounts.
             </figcaption>
           </figure>
+          <div className="mt-6 flex justify-center"><Button variant="outline" asChild><Link href="/google-business-profile-sync">Learn how business profile sync works <ArrowRight size={15} /></Link></Button></div>
         </section>
         <div className="features-section" id="features">
           <section className="marketing-section">
-            <span className="eyebrow">THOUGHTFULLY SIMPLE</span>
             <h2>Made for the way real businesses run.</h2>
             <p>Because sometimes plans change. Your customers should know.</p>
             <div className="feature-grid">
@@ -285,7 +282,7 @@ export default async function Home() {
                 },
               ].map((f) => (
                 <div key={f.title}>
-                  <f.icon size={24} />
+                  <f.icon size={24} className="!text-teal-600" />
                   <h3>{f.title}</h3>
                   <p>{f.copy}</p>
                 </div>
@@ -293,8 +290,14 @@ export default async function Home() {
             </div>
           </section>
         </div>
+        <section className="marketing-section" aria-labelledby="ios-title">
+          <div className="rounded-3xl border border-teal-200 bg-teal-50 p-8 text-center text-slate-900">
+            <span className="inline-block rounded-full bg-teal-100 px-4 py-1 text-sm font-semibold text-teal-900">Coming soon · iOS</span>
+            <h2 id="ios-title" className="mt-4">OpenSync, on the go.</h2>
+            <p>Make quick business hours updates and manage unexpected closures right from your iPhone.</p>
+          </div>
+        </section>
         <section className="marketing-section" id="pricing">
-          <span className="eyebrow">SMALL PRICE. A LITTLE MORE PEACE OF MIND.</span>
           <h2>A plan for every chapter.</h2>
           <p>Canadian dollars. Start free. Grow when you’re ready.</p>
           <div className="pricing-grid">
@@ -368,7 +371,6 @@ export default async function Home() {
           </div>
         </section>
         <section className="marketing-section marketing-faq">
-          <span className="eyebrow">GOOD QUESTIONS</span>
           <h2>A few things you might be wondering.</h2>
           {[
             [
