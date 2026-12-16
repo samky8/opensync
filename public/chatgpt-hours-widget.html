@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>OpenSync business hours</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 14px;
+        font-family: Inter, ui-sans-serif, system-ui;
+        color: #18201e;
+        background: transparent;
+      }
+      main {
+        max-width: 560px;
+        margin: auto;
+        border: 1px solid #dce4e1;
+        border-radius: 18px;
+        background: #fff;
+        box-shadow: 0 14px 40px rgba(29, 48, 42, 0.08);
+        overflow: hidden;
+      }
+      header {
+        padding: 18px 20px 14px;
+        border-bottom: 1px solid #edf1ef;
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        align-items: start;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 5px;
+      }
+      .status {
+        font-size: 13px;
+        font-weight: 700;
+        color: #18794e;
+      }
+      .zone {
+        font-size: 12px;
+        color: #66736f;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .swatch {
+        width: 34px;
+        height: 34px;
+        border: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .theme {
+        border: 1px solid #ccd6d2;
+        background: #fff;
+        border-radius: 9px;
+        padding: 7px 10px;
+        cursor: pointer;
+      }
+      .week {
+        padding: 10px 20px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 106px 1fr;
+        gap: 14px;
+        padding: 10px 0;
+        border-bottom: 1px solid #edf1ef;
+      }
+      .row:last-child {
+        border-bottom: 0;
+      }
+      .day {
+        font-weight: 650;
+      }
+      .hours {
+        color: #3e4a46;
+      }
+      .empty {
+        color: #8a9692;
+      }
+      .hint {
+        padding: 12px 20px;
+        background: #f4f8f6;
+        color: #53615c;
+        font-size: 12px;
+      }
+      main.dark {
+        background: #17201e;
+        color: #f5f8f7;
+        border-color: #33403c;
+      }
+      main.dark header,
+      main.dark .row {
+        border-color: #33403c;
+      }
+      main.dark .hours {
+        color: #d7dfdc;
+      }
+      main.dark .theme {
+        background: #222d2a;
+        color: #fff;
+        border-color: #46534f;
+      }
+      main.dark .hint {
+        background: #202a27;
+        color: #c3ceca;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="card">
+      <header>
+        <div>
+          <h1 id="name">Your business</h1>
+          <div class="status" id="status">Preview</div>
+          <div class="zone" id="zone"></div>
+        </div>
+        <div class="controls">
+          <input class="swatch" id="accent" type="color" aria-label="Accent colour" /><button
+            class="theme"
+            id="theme"
+            type="button"
+          >
+            Theme
+          </button>
+        </div>
+      </header>
+      <div class="week" id="week"></div>
+      <div class="hint">
+        Adjust the preview here, then ask ChatGPT to save or publish it with your connected OpenSync
+        account.
+      </div>
+    </main>
+    <script type="module">
+      const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      let schedule = null,
+        rpcId = 0;
+      const pending = new Map();
+      const fmt = (t) => {
+        const h = Number(t.slice(0, 2)),
+          m = t.slice(3);
+        return schedule?.widget?.timeFormat === '24'
+          ? t
+          : `${h % 12 || 12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
+      };
+      function render() {
+        if (!schedule) return;
+        const card = document.querySelector('#card');
+        card.classList.toggle('dark', schedule.widget.theme === 'dark');
+        card.style.setProperty('--accent', schedule.widget.accent);
+        document.querySelector('#name').textContent = schedule.name;
+        document.querySelector('#status').textContent = 'Validated preview';
+        document.querySelector('#status').style.color = schedule.widget.accent;
+        document.querySelector('#zone').textContent = schedule.timezone;
+        document.querySelector('#accent').value = schedule.widget.accent;
+        document.querySelector('#week').innerHTML = schedule.weekly
+          .map(
+            (periods, i) =>
+              `<div class="row"><div class="day">${names[i]}</div><div class="hours ${periods.length ? '' : 'empty'}">${periods.length ? periods.map((p) => `${fmt(p.open)} – ${fmt(p.close)}`).join(', ') : 'Closed'}</div></div>`,
+          )
+          .join('');
+      }
+      function update(response) {
+        if (response?.structuredContent?.schedule) {
+          schedule = response.structuredContent.schedule;
+          render();
+        }
+      }
+      const notify = (method, params) =>
+        window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+      const request = (method, params) =>
+        new Promise((resolve, reject) => {
+          const id = ++rpcId;
+          pending.set(id, { resolve, reject });
+          window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+        });
+      window.addEventListener(
+        'message',
+        (event) => {
+          if (event.source !== window.parent) return;
+          const m = event.data;
+          if (!m || m.jsonrpc !== '2.0') return;
+          if (typeof m.id === 'number') {
+            const p = pending.get(m.id);
+            if (!p) return;
+            pending.delete(m.id);
+            m.error ? p.reject(m.error) : p.resolve(m.result);
+            return;
+          }
+          if (m.method === 'ui/notifications/tool-result') update(m.params);
+        },
+        { passive: true },
+      );
+      const ready = request('ui/initialize', {
+        appInfo: { name: 'opensync-hours-widget', version: '0.1.0' },
+        appCapabilities: {},
+        protocolVersion: '2026-01-26',
+      }).then(() => notify('ui/notifications/initialized', {}));
+      async function preview() {
+        if (!schedule) return;
+        await ready;
+        update(
+          await request('tools/call', { name: 'preview_hours_widget', arguments: { schedule } }),
+        );
+      }
+      document.querySelector('#accent').addEventListener('change', (e) => {
+        schedule.widget.accent = e.target.value;
+        render();
+        preview();
+      });
+      document.querySelector('#theme').addEventListener('click', () => {
+        if (!schedule) return;
+        schedule.widget.theme = schedule.widget.theme === 'dark' ? 'light' : 'dark';
+        render();
+        preview();
+      });
+    </script>
+  </body>
+</html>
